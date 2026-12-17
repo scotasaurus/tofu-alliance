@@ -401,6 +401,14 @@ class Game {
         this.levelComplete = false;
         this.levelStartTime = 0;
         
+        // Pause menu (Esc while playing) and the sound on/off switch on it
+        this.paused = false;
+        this.pauseIndex = 0;
+        this.pauseStartedAt = 0;
+        this.soundOff = false;
+        // Practice level (Tutorial on the pause menu): null when not training
+        this.tutorial = null;
+        
         this.setupEventListeners();
         this.setupResponsiveCanvas();
         
@@ -2721,6 +2729,16 @@ class Game {
         });
 
         window.addEventListener('keydown', (e) => {
+            // While paused, the keys only move around the pause menu
+            if (this.paused) {
+                this.handlePauseKey(e);
+                return;
+            }
+            if (e.key === 'Escape' && this.gameState === 'playing') {
+                this.pauseGame();
+                e.preventDefault();
+                return;
+            }
             // Handle initial entry mode
             if (this.enteringInitials) {
                 this.handleInitialEntry(e);
@@ -2771,6 +2789,16 @@ class Game {
             } else if (this.gameState === 'campIntro') {
                 if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') {
                     this.skipCampIntro();
+                    e.preventDefault();
+                }
+            } else if (this.gameState === 'quitHeli') {
+                if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') {
+                    this.skipQuitHeli();
+                    e.preventDefault();
+                }
+            } else if (this.gameState === 'heliTransfer') {
+                if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') {
+                    this.skipHeliTransfer();
                     e.preventDefault();
                 }
             } else if (this.gameState === 'outpostIntro') {
@@ -2961,6 +2989,11 @@ class Game {
             this.mobileAudioUnlock();
         }
         
+        if (this.paused) {
+            const t = e.changedTouches[0];
+            if (t) this.handlePauseTap(t.clientX, t.clientY);
+            return;
+        }
         this.handleTouchAction(e);
     }
     
@@ -3034,6 +3067,10 @@ class Game {
             this.skipBunkerIntro();
         } else if (this.gameState === 'trainIntro') {
             this.skipTrainIntro();
+        } else if (this.gameState === 'quitHeli') {
+            this.skipQuitHeli();
+        } else if (this.gameState === 'heliTransfer') {
+            this.skipHeliTransfer();
         } else if (this.gameState === 'campIntro') {
             this.skipCampIntro();
         } else if (this.gameState === 'outpostIntro') {
@@ -3151,6 +3188,10 @@ class Game {
     }
     
     handleClick(e) {
+        if (this.paused) {
+            this.handlePauseTap(e.clientX, e.clientY);
+            return;
+        }
         if (this.gameState === 'title') {
             const rect = this.canvas.getBoundingClientRect();
             const scaleX = this.canvas.width / rect.width;
@@ -3188,6 +3229,10 @@ class Game {
             this.skipBunkerIntro();
         } else if (this.gameState === 'trainIntro') {
             this.skipTrainIntro();
+        } else if (this.gameState === 'quitHeli') {
+            this.skipQuitHeli();
+        } else if (this.gameState === 'heliTransfer') {
+            this.skipHeliTransfer();
         } else if (this.gameState === 'campIntro') {
             this.skipCampIntro();
         } else if (this.gameState === 'outpostIntro') {
@@ -3221,6 +3266,8 @@ class Game {
         }
         
         if (this.gameState !== 'playing') return;
+        
+        if (this.tutorial) this.updateTutorial();
         
         this.player.update(this.keys);
         
@@ -6593,6 +6640,16 @@ class Game {
 
         if (this.gameState === 'campIntro') {
             this.renderCampIntro();
+            return;
+        }
+
+        if (this.gameState === 'quitHeli') {
+            this.renderQuitHeli();
+            return;
+        }
+
+        if (this.gameState === 'heliTransfer') {
+            this.renderHeliTransfer();
             return;
         }
 
@@ -18726,7 +18783,7 @@ class Game {
         
         this.ctx.fillStyle = '#FFFFFF';
         this.ctx.font = 'bold 16px Arial';
-        this.ctx.fillText(`World ${this.currentWorld} - Level ${this.currentLevel}`, this.canvas.width - 190, 30);
+        this.ctx.fillText(this.tutorial ? 'Practice' : `World ${this.currentWorld} - Level ${this.currentLevel}`, this.canvas.width - 190, 30);
         
         this.ctx.font = '14px Arial';
         this.ctx.fillStyle = '#FFFF00';
@@ -19207,6 +19264,10 @@ class Game {
     }
     
     renderBackground() {
+        if (this.currentLevelData && this.currentLevelData.tofuBase) {
+            this.renderTofuBaseBackground();
+            return;
+        }
         if (this.currentWorld === 9) {
             this.renderPrisonBackground();
             return;
@@ -19752,6 +19813,10 @@ class Game {
     renderGround() {
         const groundY = 320; // Ground level
 
+        if (this.currentLevelData && this.currentLevelData.tofuBase) {
+            this.renderTofuBaseGround(groundY);
+            return;
+        }
         if (this.currentWorld === 9) {
             this.renderPrisonGround(groundY);
             return;
@@ -19865,11 +19930,893 @@ class Game {
     }
     
     gameLoop() {
-        this.update();
+        // Paused: the game stands still behind the pause menu
+        if (!this.paused) this.update();
         this.render();
+        if (this.tutorial && this.gameState === 'playing') this.renderTutorialBanner();
+        if (this.paused) this.renderPauseMenu();
         requestAnimationFrame(() => this.gameLoop());
     }
+    
+    // ---- Pause menu ----
+    getPauseOptions() {
+        return ['RESUME', this.tutorial ? 'LEAVE PRACTICE' : 'TUTORIAL', this.soundOff ? 'SOUND: OFF' : 'SOUND: ON', 'QUIT TO TITLE'];
+    }
+    
+    pauseGame() {
+        this.paused = true;
+        this.pauseIndex = 0;
+        this.pauseStartedAt = Date.now();
+        for (const k in this.keys) this.keys[k] = false;
+        // Freeze the music and sound where they are
+        if (this.audioContext && this.audioContext.state === 'running') this.audioContext.suspend();
+    }
+    
+    resumeGame() {
+        this.paused = false;
+        for (const k in this.keys) this.keys[k] = false;
+        // Power-ups run on the clock, so give back the time spent paused
+        const pausedFor = Date.now() - this.pauseStartedAt;
+        const p = this.player;
+        if (p) {
+            if (p.hasRapidFire) p.rapidFireEndTime += pausedFor;
+            if (p.shielded) p.shieldEndTime += pausedFor;
+        }
+        this.applySoundSetting();
+    }
+    
+    quitToTitle() {
+        this.paused = false;
+        this.tutorial = null;
+        for (const k in this.keys) this.keys[k] = false;
+        this.applySoundSetting();
+        // A Chinook comes to pick Tofu up, then it's back to the title screen
+        this.startQuitHeli();
+    }
+    
+    toggleSound() {
+        this.soundOff = !this.soundOff;
+        // Sound stays frozen until the menu closes; resuming turns it back on if it's on
+    }
+    
+    applySoundSetting() {
+        if (!this.audioContext) return;
+        if (this.soundOff) {
+            if (this.audioContext.state === 'running') this.audioContext.suspend();
+        } else if (this.audioContext.state === 'suspended' && this.audioUnlocked) {
+            this.audioContext.resume();
+        }
+    }
+    
+    choosePauseOption(i) {
+        if (i === 0) this.resumeGame();
+        else if (i === 1) {
+            // A Chinook flies Tofu to the practice base, or back to his mission
+            this.resumeGame();
+            this.startHeliTransfer(this.tutorial ? 'back' : 'practice');
+        }
+        else if (i === 2) this.toggleSound();
+        else if (i === 3) this.quitToTitle();
+    }
+    
+    handlePauseKey(e) {
+        const n = this.getPauseOptions().length;
+        if (e.key === 'Escape') {
+            this.resumeGame();
+        } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+            this.pauseIndex = (this.pauseIndex + n - 1) % n;
+        } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+            this.pauseIndex = (this.pauseIndex + 1) % n;
+        } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'x' || e.key === 'X') {
+            this.choosePauseOption(this.pauseIndex);
+        } else {
+            return;
+        }
+        e.preventDefault();
+    }
+    
+    // Menu buttons, in canvas pixels
+    getPauseButtonRect(i) {
+        return { x: this.canvas.width / 2 - 130, y: 112 + i * 56, w: 260, h: 44 };
+    }
+    
+    handlePauseTap(clientX, clientY) {
+        const rect = this.canvas.getBoundingClientRect();
+        const x = (clientX - rect.left) * (this.canvas.width / rect.width);
+        const y = (clientY - rect.top) * (this.canvas.height / rect.height);
+        this.getPauseOptions().forEach((_, i) => {
+            const b = this.getPauseButtonRect(i);
+            if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+                this.pauseIndex = i;
+                this.choosePauseOption(i);
+            }
+        });
+    }
+    
+    renderPauseMenu() {
+        const ctx = this.ctx;
+        const W = this.canvas.width, H = this.canvas.height;
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = 'rgba(0, 0, 20, 0.6)';
+        ctx.fillRect(0, 0, W, H);
+        // Panel
+        const px = W / 2 - 170, py = 24, pw = 340, ph = 352;
+        ctx.fillStyle = 'rgba(0, 0, 100, 0.9)';
+        ctx.fillRect(px, py, pw, ph);
+        ctx.strokeStyle = '#FFD700';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(px, py, pw, ph);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 40px Arial';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#3A2200';
+        ctx.strokeText('PAUSED', W / 2, 70);
+        ctx.fillStyle = '#FFD24A';
+        ctx.fillText('PAUSED', W / 2, 70);
+        // Buttons
+        this.getPauseOptions().forEach((label, i) => {
+            const b = this.getPauseButtonRect(i);
+            const on = i === this.pauseIndex;
+            ctx.fillStyle = on ? '#FFD700' : 'rgba(255, 255, 255, 0.12)';
+            ctx.fillRect(b.x, b.y, b.w, b.h);
+            ctx.strokeStyle = on ? '#FFFFFF' : 'rgba(255, 215, 0, 0.6)';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(b.x, b.y, b.w, b.h);
+            ctx.font = 'bold 22px Arial';
+            ctx.fillStyle = on ? '#1A1A40' : '#FFFFFF';
+            ctx.fillText((on ? '\u25B6 ' : '') + label, W / 2, b.y + b.h / 2 + 1);
+        });
+        ctx.font = '13px Arial';
+        ctx.fillStyle = '#C8D0FF';
+        ctx.fillText('\u2191 \u2193 to choose  \u2022  Enter to select  \u2022  Esc to resume', W / 2, py + ph - 16);
+        ctx.restore();
+    }
 }
+
+// ---- Practice level (Tutorial button on the pause menu) ----
+// A short training run at the Tofu Alliance base: Tofu learns to walk, jump, shoot, beat a soldier
+// and grab a power-up, one step at a time. Tofu can't lose hearts here. When it's done (or you
+// pick Leave Practice) you go back to the start of the level you paused, with your score and hearts.
+Game.prototype.startTutorial = function () {
+    this.tutorial = {
+        saved: { world: this.currentWorld, level: this.currentLevel, score: this.score, health: this.player.health },
+        step: 0, doneAt: 0, finishedAt: 0,   // doneAt / finishedAt count game frames, so pausing doesn't skip them
+        shots: 0, seenBullets: new WeakSet(), enemy: null, powerup: null
+    };
+    this.stopBossMusic();
+    this.currentWorld = 1;
+    this.levelData[1].practice = {
+        name: "Tofu Alliance Base", startX: 0, endX: 2600, enemies: [], tofuBase: true,
+        sandbags: [{ x: 760, y: 280 }]
+    };
+    this.startLevel('practice');
+    delete this.levelData[1].practice;
+    this.clearLevelLeftovers();
+    this.gameState = 'playing';
+};
+
+Game.prototype.clearLevelLeftovers = function () {
+    this.bullets = [];
+    this.enemyBullets = [];
+    this.powerups = [];
+    this.mines = [];
+    this.explosions = [];
+    this.tankRemnants = [];
+    this.artilleryShells = [];
+    this.heliWreck = null;
+    this.bossCutsceneActive = false;
+};
+
+Game.prototype.endTutorial = function () {
+    const saved = this.tutorial.saved;
+    this.tutorial = null;
+    this.currentWorld = saved.world;
+    this.startLevel(saved.level);
+    this.clearLevelLeftovers();
+    this.score = saved.score;
+    this.player.health = saved.health;
+    this.player.hasRapidFire = false;
+    this.player.shielded = false;
+    this.player.shootCooldown = this.player.normalShootCooldown;
+    this.gameState = 'playing';
+};
+
+Game.prototype.getTutorialSteps = function () {
+    return [
+        { title: 'Walk', text: 'Press \u2192 (or D) to walk to the right' },
+        { title: 'Jump', text: 'Press \u2191 or SPACE to jump over the sandbags' },
+        { title: 'Shoot', text: 'Press X to shoot.  Hold X to keep firing!' },
+        { title: 'Fight', text: 'An enemy soldier!  Shoot him before he shoots you' },
+        { title: 'Power-up', text: 'Grab the power-up for rapid fire' },
+        { title: 'Finish', text: 'Keep going right to finish your training' }
+    ];
+};
+
+Game.prototype.updateTutorial = function () {
+    const t = this.tutorial;
+    const p = this.player;
+    // No losing in practice: hearts stay full
+    p.health = Math.max(p.health, 10);
+    if (t.finishedAt) {
+        if (++t.finishedAt > 150) this.startHeliTransfer('back');
+        return;
+    }
+    // Count Tofu's shots
+    for (const b of this.bullets) {
+        if (!t.seenBullets.has(b)) { t.seenBullets.add(b); t.shots++; }
+    }
+    // A finished step shows "Nice!" for a moment before the next one starts
+    if (t.doneAt) {
+        if (++t.doneAt < 55) return;
+        t.doneAt = 0;
+        t.step++;
+        t.shots = 0;
+        if (t.step === 3) {
+            t.enemy = new Enemy(0, 280, 0, this.assets);
+            t.enemy.x = this.placeInsideBorders(450, t.enemy.width);
+            t.enemy.facingLeft = t.enemy.x > p.x;
+            this.enemies.push(t.enemy);
+        } else if (t.step === 4) {
+            this.powerups = [];
+            t.powerup = new RapidFirePowerup(0, 250, this.assets);
+            t.powerup.x = this.placeInsideBorders(240, t.powerup.width || 30);
+            this.powerups.push(t.powerup);
+        }
+        return;
+    }
+    let done = false;
+    if (t.step === 0) done = p.x > 520;
+    else if (t.step === 1) done = p.x > 840;
+    else if (t.step === 2) done = t.shots >= 3;
+    else if (t.step === 3) done = !this.enemies.includes(t.enemy);
+    else if (t.step === 4) done = !this.powerups.includes(t.powerup);
+    else if (t.step === 5 && p.x >= this.currentLevelData.endX) {
+        t.finishedAt = 1;
+        return;
+    }
+    if (done) t.doneAt = 1;
+};
+
+// Tofu Alliance base behind the practice level: sunny sky, green hills, the perimeter fence,
+// and the base buildings (HQ with the Tofu flag, tents, watchtower, barracks, hangar, water tower)
+Game.prototype.renderTofuBaseBackground = function () {
+    const ctx = this.ctx;
+    const W = this.canvas.width, H = this.canvas.height;
+    const t = Date.now() / 1000;
+    const sky = ctx.createLinearGradient(0, 0, 0, 300);
+    sky.addColorStop(0, '#5B8FD0');
+    sky.addColorStop(1, '#CFE8F7');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+    // Clouds
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    const cOff = this.camera.x * 0.05;
+    for (let i = -1; i < 5; i++) {
+        const cx = ((i * 260 - cOff) % 1300 + 1300) % 1300 - 150;
+        const cy = 50 + this.sceneryRand(i, 31) * 50;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 38, 14, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx + 26, cy - 8, 26, 14, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx - 24, cy - 4, 20, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    // Green hills
+    const hOff = this.camera.x * 0.15;
+    ctx.fillStyle = '#86AE60';
+    ctx.beginPath();
+    ctx.moveTo(0, 300);
+    for (let x = 0; x <= W; x += 20) ctx.lineTo(x, 238 - Math.sin((x + hOff) * 0.008) * 24 - Math.sin((x + hOff) * 0.021) * 9);
+    ctx.lineTo(W, 300); ctx.closePath(); ctx.fill();
+    // Grass inside the base
+    ctx.fillStyle = '#7FA85A';
+    ctx.fillRect(0, 284, W, H - 284);
+
+    const off = this.camera.x * 0.6;
+    // Perimeter fence: posts, chain link and a coil of wire along the top
+    ctx.strokeStyle = 'rgba(110, 120, 130, 0.5)';
+    ctx.lineWidth = 1;
+    const f0 = Math.floor(off / 14) * 14;
+    for (let x = f0 - 14; x < off + W + 14; x += 14) {
+        const sx = x - off;
+        ctx.beginPath(); ctx.moveTo(sx, 250); ctx.lineTo(sx + 14, 288); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(sx + 14, 250); ctx.lineTo(sx, 288); ctx.stroke();
+    }
+    ctx.fillStyle = '#6E757C';
+    const p0 = Math.floor(off / 70) * 70;
+    for (let x = p0 - 70; x < off + W + 70; x += 70) ctx.fillRect(x - off - 2, 244, 4, 46);
+    ctx.fillRect(0, 249, W, 2);
+    ctx.strokeStyle = '#8A9198';
+    ctx.lineWidth = 1.2;
+    for (let x = p0 - 70; x < off + W + 70; x += 10) {
+        ctx.beginPath(); ctx.arc(x - off, 243, 5, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Base buildings and the vehicle yard, repeating every 2400px of background
+    const P = 2400;
+    const items = [
+        [40, 'sign'], [300, 'hq'], [600, 'tent'], [740, 'tent'], [920, 'tower'],
+        [1060, 'barracks'], [1380, 'hangar'], [2140, 'water']
+    ];
+    const k0 = Math.floor((off - 400) / P);
+    // An army truck full of troops drives slowly along the back of the base, behind the buildings
+    for (let k = k0; k <= k0 + 2; k++) {
+        const sx = k * P + (t * 45) % P - off;
+        if (sx > -160 && sx < W + 20) {
+            ctx.save();
+            ctx.translate(sx, 300);
+            ctx.scale(0.5, 0.5);
+            this.drawArmyCargoTruck(ctx, 0, 0, { moving: true, t });
+            ctx.restore();
+        }
+    }
+    for (let k = k0; k <= k0 + 2; k++) {
+        for (const [ix, kind] of items) {
+            const sx = k * P + ix - off;
+            if (sx < -420 || sx > W + 60) continue;
+            this.drawTofuBaseBuilding(ctx, kind, sx, 304, t);
+        }
+    }
+
+    // Tofu Alliance troops around the base, drawn like the soldiers in the cutscenes but smaller
+    // because they're further back: guards at the HQ door and the watchtower, a pair chatting by
+    // the tents, and a squad marching up and down in front of the barracks
+    const S = 0.6, feetY = 308;
+    const troop = (wx, c, seed, bob = 0) => {
+        const sx = wx - off;
+        if (sx < -60 || sx > W + 60) return;
+        ctx.save();
+        ctx.translate(sx, feetY - bob);
+        ctx.scale(S, S);
+        this.drawArmedCrew(ctx, -23, 0, Object.assign({ gun: 'rifle', role: 'soldier' }, c), seed, t);
+        ctx.restore();
+    };
+    const march = (t * 0.06) % 2;                              // 0..2: out and back
+    const along = march < 1 ? march : 2 - march;
+    const mDir = march < 1 ? 1 : -1;
+    for (let k = k0; k <= k0 + 2; k++) {
+        const bx = k * P;
+        troop(bx + 362, { facing: -1, gunPort: true }, 201);
+        troop(bx + 438, { facing: 1, gunPort: true }, 202);
+        troop(bx + 690, { facing: 1, gunPortDown: true }, 203);
+        troop(bx + 752, { facing: -1 }, 204);
+        troop(bx + 1010, { facing: -1, gunUp: true }, 205);
+        for (let i = 0; i < 4; i++) {
+            const step = Math.abs(Math.sin(t * 6 + i * 0.4)) * 3;
+            troop(bx + 1110 + along * 150 - mDir * i * 34, { facing: mDir, gunUp: true }, 210 + i, step);
+        }
+    }
+};
+
+Game.prototype.drawTofuBaseBuilding = function (ctx, kind, x, B, t) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const flag = (fx, fy, len) => {
+        // Green Tofu Alliance flag with the white tofu square, waving
+        ctx.fillStyle = '#2E7D32';
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        for (let i = 0; i <= 6; i++) ctx.lineTo(fx + i * len / 6, fy + Math.sin(t * 6 + i * 0.8) * 3);
+        for (let i = 6; i >= 0; i--) ctx.lineTo(fx + i * len / 6, fy + len * 0.6 + Math.sin(t * 6 + i * 0.8) * 3);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#FFF8E1';
+        const q = len * 0.26;
+        ctx.fillRect(fx + len * 0.4, fy + len * 0.3 - q / 2 + Math.sin(t * 6 + 2) * 3, q, q);
+    };
+    const windows = (wx, wy, n, gap, w, h) => {
+        for (let i = 0; i < n; i++) {
+            ctx.fillStyle = '#3E5A78';
+            ctx.fillRect(wx + i * gap, wy, w, h);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.fillRect(wx + i * gap + 2, wy + 2, w * 0.35, h - 4);
+        }
+    };
+    if (kind === 'sign') {
+        ctx.fillStyle = '#6B4F2E';
+        ctx.fillRect(x + 20, B - 70, 6, 70);
+        ctx.fillRect(x + 214, B - 70, 6, 70);
+        ctx.fillStyle = '#2E7D32';
+        ctx.fillRect(x, B - 112, 240, 50);
+        ctx.strokeStyle = '#FFF8E1'; ctx.lineWidth = 3;
+        ctx.strokeRect(x + 4, B - 108, 232, 42);
+        ctx.fillStyle = '#FFF8E1';
+        ctx.fillRect(x + 14, B - 98, 22, 22);
+        ctx.font = 'bold 15px Arial';
+        ctx.fillText('TOFU ALLIANCE', x + 136, B - 96);
+        ctx.font = 'bold 12px Arial';
+        ctx.fillText('TRAINING BASE', x + 136, B - 77);
+    } else if (kind === 'hq') {
+        ctx.fillStyle = '#C9C1A6';
+        ctx.fillRect(x, B - 110, 200, 110);
+        ctx.fillStyle = '#5B6B3A';
+        ctx.fillRect(x - 6, B - 118, 212, 10);
+        windows(x + 14, B - 96, 6, 31, 18, 22);
+        windows(x + 14, B - 60, 2, 31, 18, 22);
+        windows(x + 138, B - 60, 2, 31, 18, 22);
+        ctx.fillStyle = '#4A3B28';
+        ctx.fillRect(x + 84, B - 50, 32, 50);
+        ctx.fillStyle = '#2E7D32';
+        ctx.fillRect(x + 70, B - 70, 60, 14);
+        ctx.fillStyle = '#FFF8E1';
+        ctx.font = 'bold 11px Arial';
+        ctx.fillText('HQ', x + 100, B - 63);
+        // Radio mast with a blinking light
+        ctx.strokeStyle = '#555'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(x + 30, B - 118); ctx.lineTo(x + 30, B - 160); ctx.stroke();
+        ctx.fillStyle = Math.floor(t * 2) % 2 ? '#FF5252' : '#8E0000';
+        ctx.beginPath(); ctx.arc(x + 30, B - 161, 3, 0, Math.PI * 2); ctx.fill();
+        // Flagpole
+        ctx.fillStyle = '#9E9E9E';
+        ctx.fillRect(x + 226, B - 134, 4, 134);              // low enough to show under the practice banner
+        flag(x + 230, B - 130, 56);
+    } else if (kind === 'tent') {
+        ctx.fillStyle = '#556B2F';
+        ctx.strokeStyle = '#2E3A18';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x, B); ctx.lineTo(x + 60, B - 76); ctx.lineTo(x + 120, B); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#2B3417';
+        ctx.beginPath();
+        ctx.moveTo(x + 46, B); ctx.lineTo(x + 60, B - 42); ctx.lineTo(x + 74, B); ctx.closePath();
+        ctx.fill();
+    } else if (kind === 'tower') {
+        ctx.strokeStyle = '#5A4426'; ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(x + 6, B); ctx.lineTo(x + 14, B - 120);
+        ctx.moveTo(x + 64, B); ctx.lineTo(x + 56, B - 120);
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 8, B - 20); ctx.lineTo(x + 58, B - 70);
+        ctx.moveTo(x + 62, B - 20); ctx.lineTo(x + 12, B - 70);
+        ctx.moveTo(x + 12, B - 70); ctx.lineTo(x + 56, B - 118);
+        ctx.moveTo(x + 58, B - 70); ctx.lineTo(x + 14, B - 118);
+        ctx.stroke();
+        ctx.fillStyle = '#7A5C36';
+        ctx.fillRect(x - 2, B - 150, 74, 34);
+        ctx.fillStyle = '#2B2B2B';
+        ctx.fillRect(x + 8, B - 144, 54, 14);
+        ctx.fillStyle = '#4E6B2E';
+        ctx.beginPath();
+        ctx.moveTo(x - 8, B - 150); ctx.lineTo(x + 35, B - 172); ctx.lineTo(x + 78, B - 150); ctx.closePath();
+        ctx.fill();
+        // Searchlight
+        ctx.fillStyle = '#FFF59D';
+        ctx.beginPath(); ctx.arc(x + 66, B - 137, 5, 0, Math.PI * 2); ctx.fill();
+    } else if (kind === 'barracks') {
+        ctx.fillStyle = '#B8B29A';
+        ctx.fillRect(x, B - 62, 250, 62);
+        ctx.fillStyle = '#4E6B2E';
+        ctx.beginPath();
+        ctx.moveTo(x - 8, B - 60); ctx.lineTo(x + 20, B - 88); ctx.lineTo(x + 230, B - 88); ctx.lineTo(x + 258, B - 60); ctx.closePath();
+        ctx.fill();
+        windows(x + 16, B - 48, 7, 32, 18, 18);
+        ctx.fillStyle = '#4A3B28';
+        ctx.fillRect(x + 113, B - 34, 24, 34);
+        ctx.fillStyle = '#2E7D32';
+        ctx.fillRect(x + 85, B - 84, 80, 16);
+        ctx.fillStyle = '#FFF8E1';
+        ctx.font = 'bold 11px Arial';
+        ctx.fillText('BARRACKS', x + 125, B - 76);
+    } else if (kind === 'hangar') {
+        ctx.fillStyle = '#7A8088';
+        ctx.beginPath();
+        ctx.moveTo(x, B);
+        ctx.lineTo(x, B - 70);
+        ctx.quadraticCurveTo(x + 140, B - 170, x + 280, B - 70);
+        ctx.lineTo(x + 280, B);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.18)'; ctx.lineWidth = 1;
+        for (let i = 1; i < 7; i++) {
+            ctx.beginPath(); ctx.moveTo(x + i * 40, B); ctx.lineTo(x + i * 40, B - 92 - Math.sin(i / 7 * Math.PI) * 30); ctx.stroke();
+        }
+        ctx.fillStyle = '#2F3338';
+        ctx.fillRect(x + 50, B - 84, 180, 84);
+        // A Chinook parked inside, rotors stopped, a little shaded by the hangar roof
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x + 50, B - 84, 180, 84); ctx.clip();
+        ctx.translate(x + 140, B - 27);
+        ctx.scale(0.72, 0.72);
+        this.drawHelicopter(ctx, 0, 0, 0, { t: 0, landedFor: 999 });
+        ctx.restore();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        ctx.fillRect(x + 50, B - 84, 180, 84);
+        ctx.fillStyle = '#F2C230';
+        for (let i = 0; i < 9; i++) ctx.fillRect(x + 50 + i * 20, B - 84, 10, 6);
+        ctx.fillStyle = '#FFF8E1';
+        ctx.font = 'bold 14px Arial';
+        ctx.fillText('TOFU AIR', x + 140, B - 104);
+    } else if (kind === 'truck' || kind === 'jeep') {
+        // Parked in the vehicle yard: an army troop truck or a jeep, drawn small because they're far back
+        ctx.translate(x, B);
+        if (kind === 'truck') {
+            ctx.scale(0.58, 0.58);
+            this.drawArmyCargoTruck(ctx, 0, 0, { t });
+        } else {
+            ctx.scale(0.6, 0.6);
+            this.drawJeep(ctx, 0, 0, { t });
+        }
+    } else if (kind === 'water') {
+        ctx.strokeStyle = '#6E757C'; ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(x + 8, B); ctx.lineTo(x + 18, B - 110);
+        ctx.moveTo(x + 82, B); ctx.lineTo(x + 72, B - 110);
+        ctx.moveTo(x + 45, B); ctx.lineTo(x + 45, B - 110);
+        ctx.stroke();
+        ctx.fillStyle = '#9EA7AE';
+        ctx.fillRect(x + 6, B - 170, 78, 62);
+        ctx.beginPath(); ctx.ellipse(x + 45, B - 170, 39, 12, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#2E7D32';
+        ctx.font = 'bold 18px Arial';
+        ctx.fillText('TOFU', x + 45, B - 138);
+    }
+    ctx.restore();
+};
+
+// Army cargo truck (like a "deuce and a half"), facing right: long-nose cab with a tofu driver,
+// a canvas-covered cargo bed with its support hoops showing through, and six big off-road wheels
+// (two axles at the back, one at the front). x is the back bumper, groundY is where the tires sit;
+// it's about 240px long. opts.moving turns the wheels and bounces it a little.
+Game.prototype.drawArmyCargoTruck = function (ctx, x, groundY, opts = {}) {
+    const t = opts.t || 0;
+    const OLIVE = '#556B2F', DARK = '#3E4D22', CANVAS = '#6E7B4A', CANVAS_DK = '#56613A', outline = '#1E2414';
+    ctx.save();
+    ctx.translate(x, groundY + (opts.moving ? Math.sin(t * 18) * 0.8 : 0));
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2;
+    // Chassis rail and rear bumper
+    ctx.fillStyle = '#2B2F22';
+    ctx.fillRect(-4, -30, 244, 9);
+    ctx.fillRect(-6, -34, 8, 14);
+    // Cargo bed with wooden side boards
+    ctx.fillStyle = DARK;
+    ctx.fillRect(0, -54, 150, 24);
+    ctx.strokeRect(0, -54, 150, 24);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo(i * 25, -54); ctx.lineTo(i * 25, -30); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(0, -42); ctx.lineTo(150, -42); ctx.stroke();
+    // Canvas cover, rounded over the hoops, with the hoops and tie-down straps showing
+    ctx.fillStyle = CANVAS;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-2, -54);
+    ctx.lineTo(-2, -112);
+    ctx.quadraticCurveTo(-2, -124, 12, -124);
+    ctx.lineTo(140, -124);
+    ctx.quadraticCurveTo(154, -124, 154, -112);
+    ctx.lineTo(154, -54);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = CANVAS_DK;
+    ctx.lineWidth = 3;
+    for (let i = 1; i < 5; i++) { ctx.beginPath(); ctx.moveTo(i * 30.5, -122); ctx.lineTo(i * 30.5, -56); ctx.stroke(); }
+    ctx.fillStyle = '#3B3424';
+    for (let i = 0; i < 6; i++) ctx.fillRect(8 + i * 27, -58, 4, 8);
+    // A white star stenciled on the canvas
+    const star = (cx, cy, r) => {
+        ctx.fillStyle = '#E8E4D0';
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+            const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.42 : r;
+            ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+        }
+        ctx.closePath(); ctx.fill();
+    };
+    star(76, -88, 15);
+    // Cab
+    ctx.fillStyle = OLIVE;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(160, -30);
+    ctx.lineTo(160, -104);
+    ctx.lineTo(196, -104);
+    ctx.lineTo(204, -66);
+    ctx.lineTo(204, -30);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Cab window with a tofu soldier driving
+    ctx.fillStyle = '#9FC2CF';
+    ctx.beginPath();
+    ctx.moveTo(168, -98); ctx.lineTo(192, -98); ctx.lineTo(198, -72); ctx.lineTo(168, -72);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#EFE3C2';
+    ctx.fillRect(175, -88, 16, 16);
+    ctx.fillStyle = '#5B6B3A';
+    ctx.beginPath(); ctx.arc(183, -88, 10, Math.PI, 0); ctx.fill();
+    ctx.fillRect(172, -89, 22, 3);
+    ctx.fillStyle = '#2A241C';
+    ctx.fillRect(181, -82, 2.5, 3); ctx.fillRect(187, -82, 2.5, 3);
+    // Door outline and handle
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(166, -70, 32, 36);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(170, -64, 7, 2.5);
+    // Long hood, grille, headlight and bumper
+    ctx.fillStyle = OLIVE;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(204, -66); ctx.lineTo(236, -62); ctx.lineTo(238, -30); ctx.lineTo(204, -30);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#2B2F22';
+    ctx.fillRect(232, -60, 6, 26);
+    ctx.fillStyle = '#FFF3B0';
+    ctx.beginPath(); ctx.arc(234, -42, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#2B2F22';
+    ctx.fillRect(228, -30, 16, 8);
+    // Fender over the front wheel
+    ctx.fillStyle = DARK;
+    ctx.beginPath(); ctx.arc(214, -30, 24, Math.PI, 0); ctx.fill(); ctx.stroke();
+    // Exhaust stack and side mirror
+    ctx.fillStyle = '#3A3A3A';
+    ctx.fillRect(152, -118, 5, 66);
+    ctx.fillRect(199, -100, 3, 14);
+    ctx.fillRect(199, -100, 9, 3);
+    // Wheels: chunky tires with olive hubs and lug bolts that turn when driving
+    const spin = opts.moving ? t * 9 : 0;
+    [30, 70, 214].forEach(wx => {
+        ctx.fillStyle = '#1C1C1C';
+        ctx.beginPath(); ctx.arc(wx, -18, 18, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 10; i++) {
+            const a = spin + i * Math.PI / 5;
+            ctx.beginPath(); ctx.moveTo(wx + Math.cos(a) * 15, -18 + Math.sin(a) * 15); ctx.lineTo(wx + Math.cos(a) * 18, -18 + Math.sin(a) * 18); ctx.stroke();
+        }
+        ctx.fillStyle = OLIVE;
+        ctx.beginPath(); ctx.arc(wx, -18, 8, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#2B2F22';
+        for (let i = 0; i < 5; i++) {
+            const a = spin + i * Math.PI * 2 / 5;
+            ctx.beginPath(); ctx.arc(wx + Math.cos(a) * 5, -18 + Math.sin(a) * 5, 1.2, 0, Math.PI * 2); ctx.fill();
+        }
+    });
+    // Mud flap behind the back wheels
+    ctx.fillStyle = '#1C1C1C';
+    ctx.fillRect(2, -30, 5, 20);
+    ctx.restore();
+};
+
+// Base ground: a concrete apron with expansion joints and a painted yellow edge line
+// (drawn in world coordinates)
+Game.prototype.renderTofuBaseGround = function (groundY) {
+    const ctx = this.ctx;
+    const x0 = this.camera.x - 100, w = this.canvas.width + 200;
+    ctx.fillStyle = '#A3A397';
+    ctx.fillRect(x0, groundY, w, this.canvas.height - groundY);
+    ctx.fillStyle = '#8C8C80';
+    ctx.fillRect(x0, groundY, w, 3);
+    ctx.fillStyle = '#E8C547';
+    ctx.fillRect(x0, groundY + 10, w, 3);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    const j0 = Math.floor(x0 / 90) * 90;
+    for (let x = j0; x < x0 + w; x += 90) ctx.fillRect(x, groundY + 16, 2, this.canvas.height - groundY - 16);
+    ctx.fillRect(x0, groundY + 48, w, 2);
+};
+
+// ---- Quitting the mission (Quit to Title on the pause menu) ----
+// A Chinook flies in over wherever Tofu is, lands, Tofu runs aboard and it lifts off, then the
+// screen fades to the title. Space, Enter, Esc or a tap skips it.
+Game.prototype.startQuitHeli = function () {
+    this.stopGameplayMusic();
+    this.stopBossMusic();
+    this.gameState = 'quitHeli';
+    this.quitHeli = { startTime: Date.now() };
+};
+
+Game.prototype.skipQuitHeli = function () {
+    if (this.quitHeli && Date.now() - this.quitHeli.startTime > 500) this.endQuitHeli();
+};
+
+Game.prototype.endQuitHeli = function () {
+    this.quitHeli = null;
+    this.returnToTitle();
+};
+
+Game.prototype.renderQuitHeli = function () {
+    const t = (Date.now() - this.quitHeli.startTime) / 1000;
+    const END = 7.8;
+    if (t >= END) {
+        this.endQuitHeli();
+        this.render();
+        return;
+    }
+    const ctx = this.ctx;
+    this.renderCampPickup(Math.min(t, 7), {
+        // The scenery of the level Tofu was in, where he was standing
+        background: () => {
+            this.renderBackground();
+            ctx.save();
+            ctx.translate(-this.camera.x, -this.camera.y);
+            this.renderGround();
+            ctx.restore();
+        },
+        captions: ['Leaving the mission - calling a Chinook!', 'Chinook inbound - get aboard, Tofu!']
+    });
+    if (t > 7) {
+        ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(1, (t - 7) / 0.8)})`;
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    }
+};
+
+// ---- Chinook rides to and from the practice level ----
+// to 'practice': picked up in the level Tofu was playing, a flight over green hills, then dropped
+// off at the Tofu Alliance training base. to 'back': picked up at the base and dropped off back at
+// the start of his mission level. Space, Enter, Esc or a tap skips straight to playing.
+Game.prototype.startHeliTransfer = function (to) {
+    this.stopGameplayMusic();
+    this.stopBossMusic();
+    for (const k in this.keys) this.keys[k] = false;
+    this.gameState = 'heliTransfer';
+    this.heliTransfer = { to, startTime: Date.now(), switched: false };
+};
+
+// Load the level at the other end of the ride (the base or the mission)
+Game.prototype.switchHeliTransferLevel = function () {
+    const h = this.heliTransfer;
+    if (h.switched) return;
+    h.switched = true;
+    if (h.to === 'practice') this.startTutorial();
+    else if (this.tutorial) this.endTutorial();
+    this.gameState = 'heliTransfer';
+};
+
+Game.prototype.finishHeliTransfer = function () {
+    this.switchHeliTransferLevel();
+    this.heliTransfer = null;
+    this.player.facingRight = true;
+    this.player.isMoving = false;
+    this.gameState = 'playing';
+};
+
+Game.prototype.skipHeliTransfer = function () {
+    if (this.heliTransfer && Date.now() - this.heliTransfer.startTime > 500) this.finishHeliTransfer();
+};
+
+Game.prototype.renderHeliTransfer = function () {
+    const h = this.heliTransfer;
+    const t = (Date.now() - h.startTime) / 1000;
+    const PICKUP = 7, FLIGHT = 10, END = 16.8;
+    const ctx = this.ctx;
+    const toBase = h.to === 'practice';
+    // The level's own scenery, where the camera is
+    const scenery = () => {
+        this.renderBackground();
+        ctx.save();
+        ctx.translate(-this.camera.x, -this.camera.y);
+        this.renderGround();
+        ctx.restore();
+    };
+    if (t >= END) {
+        this.finishHeliTransfer();
+        this.render();
+        return;
+    }
+    if (t < PICKUP) {
+        this.renderCampPickup(t, {
+            background: scenery,
+            captions: toBase
+                ? ['Off to training - calling a Chinook!', 'Chinook inbound - get aboard, Tofu!']
+                : ['Practice is over - your ride is here!', 'Chinook inbound - get aboard, Tofu!']
+        });
+        return;
+    }
+    // The new level is loaded while the Chinook is in the air
+    this.switchHeliTransferLevel();
+    if (t < FLIGHT) {
+        this.renderCampFlight(t - PICKUP, {
+            day: true,
+            caption: toBase ? 'Flying to the Tofu Alliance training base...' : 'Flying back to the mission...'
+        });
+        return;
+    }
+    const caption = toBase ? 'Tofu Alliance Training Base' : `World ${this.currentWorld} - ${this.currentLevelData.name}`;
+    this.renderHeliDropoff(t - FLIGHT, scenery, caption);
+};
+
+// The Chinook flies in from the left and lands, Tofu hops out and walks over to where the level
+// starts (facing right, ready to go), then the Chinook lifts off and flies away to the right
+Game.prototype.renderHeliDropoff = function (t, background, caption) {
+    const ctx = this.ctx;
+    background();
+    const padX = 440, landY = 287;
+    let hx = padX, hy = landY, ha = 0;
+    if (t < 2.6) {
+        const p = t / 2.6;
+        const e = 1 - Math.pow(1 - p, 2);
+        hx = -200 + (padX + 200) * e;
+        hy = 90 + (landY - 90) * e;
+        ha = 0.12 * (1 - e);
+    } else if (t >= 5.0) {
+        const k = (t - 5.0) / 1.6;
+        hx = padX + 520 * k * k;
+        hy = landY - 260 * k * k - 20 * k;
+        ha = 0.16 * Math.min(1, k * 2);
+    }
+    this.drawRotorWash(ctx, hx, hy, 320, t);
+    const door = this.getHeliDoor(hx, hy, ha);
+    // Where the level starts: Tofu stands here when the game picks up again
+    const standX = this.player.x - this.camera.x + this.player.width / 2;
+    if (t >= 2.8 && t < 3.3) {
+        // Hop down out of the door
+        const k = (t - 2.8) / 0.5;
+        this.drawCutsceneTofu(ctx, door.x - 30 * k, 320 - Math.sin(k * Math.PI) * 30, { facing: -1, scale: 0.4 + 0.6 * k });
+    }
+    this.drawHelicopter(ctx, hx, hy, ha, { t: t + 20 });
+    if (t >= 3.3 && t < 4.6) {
+        const k = (t - 3.3) / 1.3;
+        this.drawCutsceneTofu(ctx, door.x - 30 + (standX - door.x + 30) * k, 320, { facing: -1, walking: true, t });
+    } else if (t >= 4.6) {
+        this.drawCutsceneTofu(ctx, standX, 320, { facing: 1 });
+    }
+    this.drawCutsceneCaption(caption);
+};
+
+// Where to put the practice soldier or power-up: `dist` ahead of Tofu, but always between the two
+// force field borders. If Tofu has already run up to the right border, it goes behind him instead.
+Game.prototype.placeInsideBorders = function (dist, w) {
+    const p = this.player;
+    const b = this.getForceFieldBounds();
+    const minX = b.left + 40, maxX = b.right - 40 - w;
+    let x = p.x + p.width / 2 + dist - w / 2;
+    if (x > maxX) x = p.x + p.width / 2 - dist - w / 2;
+    return Math.max(minX, Math.min(maxX, x));
+};
+
+Game.prototype.renderTutorialBanner = function () {
+    const t = this.tutorial;
+    const ctx = this.ctx;
+    const W = this.canvas.width;
+    const steps = this.getTutorialSteps();
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (t.finishedAt) {
+        ctx.fillStyle = 'rgba(0, 0, 100, 0.85)';
+        ctx.fillRect(W / 2 - 220, 140, 440, 100);
+        ctx.strokeStyle = '#FFD700'; ctx.lineWidth = 4;
+        ctx.strokeRect(W / 2 - 220, 140, 440, 100);
+        ctx.font = 'bold 34px Arial';
+        ctx.fillStyle = '#FFD24A';
+        ctx.fillText('TRAINING COMPLETE!', W / 2, 178);
+        ctx.font = '16px Arial';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('Back to your mission...', W / 2, 214);
+        ctx.restore();
+        return;
+    }
+    const s = steps[t.step];
+    const bx = W / 2 - 250, by = 98, bw = 500, bh = 62;
+    ctx.fillStyle = 'rgba(0, 0, 100, 0.82)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = t.doneAt ? '#44FF66' : '#FFD700';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(bx, by, bw, bh);
+    ctx.font = 'bold 14px Arial';
+    ctx.fillStyle = '#C8D0FF';
+    ctx.fillText(`PRACTICE  \u2022  STEP ${t.step + 1} OF ${steps.length}: ${s.title.toUpperCase()}`, W / 2, by + 17);
+    if (t.doneAt) {
+        ctx.font = 'bold 24px Arial';
+        ctx.fillStyle = '#44FF66';
+        ctx.fillText('\u2714 Nice!', W / 2, by + 42);
+    } else {
+        ctx.font = 'bold 19px Arial';
+        ctx.fillStyle = '#FFFFFF';
+        let text = s.text;
+        if (t.step === 2) text += `  (${Math.min(t.shots, 3)}/3)`;
+        ctx.fillText(text, W / 2, by + 42);
+    }
+    ctx.restore();
+};
 
 class Player {
     constructor(x, y, sprite) {
