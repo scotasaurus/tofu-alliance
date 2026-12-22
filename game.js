@@ -15171,12 +15171,36 @@ class Game {
         // Face - worried eyes and an "o" mouth (big smile once rescued)
         ctx.fillStyle = outline;
         ctx.beginPath();
-        ctx.ellipse(cx - 8, top + 20, 2.5, 3.5, 0, 0, Math.PI * 2);
-        ctx.ellipse(cx + 8, top + 20, 2.5, 3.5, 0, 0, Math.PI * 2);
+        if (!opts.asleep) {
+            ctx.ellipse(cx - 8, top + 20, 2.5, 3.5, 0, 0, Math.PI * 2);
+            ctx.ellipse(cx + 8, top + 20, 2.5, 3.5, 0, 0, Math.PI * 2);
+        }
         ctx.fill();
         ctx.lineWidth = 1.8;
         ctx.beginPath();
-        if (opts.rescued || opts.happy) {
+        if (opts.asleep && opts.awake > 0.1) {
+            // Half awake: droopy eyes, open by opts.awake (0..1), and a sleepy little mouth
+            [-8, 8].forEach(dx => {
+                ctx.save();
+                ctx.beginPath();
+                ctx.ellipse(cx + dx, top + 20, 2.7, 3.6 * opts.awake, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(cx + dx - 4.5, top + 20 - 3.6 * opts.awake); ctx.lineTo(cx + dx + 4.5, top + 20 - 3.6 * opts.awake);
+                ctx.stroke();
+                ctx.restore();
+            });
+            ctx.beginPath();
+            ctx.moveTo(cx - 3, top + 28.5); ctx.lineTo(cx + 3, top + 28.5);
+        } else if (opts.asleep) {
+            // Eyes shut, mouth opening and closing as he snores
+            ctx.arc(cx - 8, top + 18, 4, 0.15 * Math.PI, 0.85 * Math.PI);
+            ctx.moveTo(cx + 11.6, top + 19.8);
+            ctx.arc(cx + 8, top + 18, 4, 0.15 * Math.PI, 0.85 * Math.PI);
+            const snore = 1.6 + (1 + Math.sin(t * 2 + seed)) * 0.9;
+            ctx.moveTo(cx + snore, top + 28);
+            ctx.arc(cx, top + 28, snore, 0, Math.PI * 2);
+        } else if (opts.rescued || opts.happy) {
             ctx.arc(cx, top + 25, 5, 0.15 * Math.PI, 0.85 * Math.PI);
         } else {
             ctx.moveTo(cx - 12, top + 15); ctx.lineTo(cx - 5, top + 12);  // worried brows, raised in the middle
@@ -15185,7 +15209,7 @@ class Game {
             ctx.arc(cx, top + 29, 2.5, 0, Math.PI * 2);
         }
         ctx.stroke();
-        if (!opts.rescued && !opts.happy) {
+        if (!opts.rescued && !opts.happy && !opts.asleep) {
             // Nervous sweat drop
             ctx.fillStyle = '#81D4FA';
             ctx.beginPath();
@@ -17914,29 +17938,12 @@ class Game {
             if (c.role === 'blackops') {
                 this.drawCarbine(ctx);
                 ctx.restore();
+            } else if (c.sniper) {
+                this.drawSniperRifle(ctx);
+                ctx.restore();
             } else {
-            ctx.fillStyle = '#5D4037';
-            ctx.strokeStyle = '#111';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(-34, -3); ctx.lineTo(-18, -4); ctx.lineTo(-18, 5); ctx.lineTo(-34, 8);
-            ctx.closePath();
-            ctx.fill(); ctx.stroke();                                   // stock
-            ctx.fillStyle = '#546E7A';
-            ctx.beginPath();
-            ctx.rect(-18, -5, 38, 9);
-            ctx.fill(); ctx.stroke();                                   // receiver
-            ctx.beginPath();
-            ctx.rect(20, -2, 30, 4);
-            ctx.fill(); ctx.stroke();                                   // barrel
-            ctx.fillStyle = '#37474F';
-            ctx.beginPath();
-            ctx.rect(2, 4, 8, 12);
-            ctx.fill(); ctx.stroke();                                   // magazine
-            ctx.beginPath();
-            ctx.rect(-6, -9, 12, 4);
-            ctx.fill(); ctx.stroke();                                   // scope
-            ctx.restore();
+                this.drawTroopRifle(ctx);
+                ctx.restore();
             }
             // Both hands on the rifle: one on the grip, one on the handguard
             const [gx, gy] = toWorld(-10, 4);
@@ -17987,7 +17994,7 @@ class Game {
         }
         // Muzzle flash right after a shot
         if (c.flashUntil && Date.now() < c.flashUntil) {
-            let fx = cx + dir * (c.gun === 'rifle' ? 52 : 58);
+            let fx = cx + dir * (c.sniper ? 82 : c.gun === 'rifle' ? 52 : 58);
             let fy = c.gun === 'rifle' ? gunY : gunY - 4;
             if (c.gun === 'rifle' && c.gunUp) [fx, fy] = toWorld(52, 0);
             ctx.fillStyle = '#FFEB3B';
@@ -20162,7 +20169,7 @@ Game.prototype.startTutorial = function () {
     this.stopBossMusic();
     this.currentWorld = 1;
     this.levelData[1].practice = {
-        name: "Tofu Alliance Base", startX: 0, endX: 2600, enemies: [], tofuBase: true,
+        name: "Tofu Alliance Base", startX: 0, endX: 5000, enemies: [], tofuBase: true,
         sandbags: [{ x: 760, y: 280 }]
     };
     this.startLevel('practice');
@@ -20203,7 +20210,10 @@ Game.prototype.getTutorialSteps = function () {
         { title: 'Jump', text: 'See those sandbags?\nJump over them!\nPress \u2191 or SPACE.' },
         { title: 'Shoot', text: 'Now let me see you shoot!\nPress X to fire.\nHold X to keep firing!' },
         { title: 'Fight', text: 'ENEMY SOLDIER!\nShoot him before he\nshoots you!' },
-        { title: 'Power-up', text: 'Great shooting!\nGrab that power-up\nfor rapid fire!' },
+        { title: 'Heart', text: "Ouch, you're hurt!\nGrab the HEART to get\none heart back." },
+        { title: 'Golden Heart', text: 'Hurt again! A GOLDEN\nHEART is rare - it fills\nALL your hearts!' },
+        { title: 'Rapid Fire', text: 'Grab the RAPID FIRE\npower-up - you shoot\nsuper fast for a while!' },
+        { title: 'Shield', text: 'Last power-up: the\nSHIELD blocks enemy\nbullets for a while!' },
         { title: 'Finish', text: 'Last one, Tofu!\nRun to the end of the\nbase to finish training!' }
     ];
 };
@@ -20226,7 +20236,7 @@ Game.prototype.setTutorialGroupTarget = function () {
     let x;
     if (t.step === 0) x = 660;
     else if (t.step === 1) x = 1000;
-    else if (t.step <= 4) x = p.x + p.width / 2 - 320;
+    else if (t.step <= 7) x = p.x + p.width / 2 - 320;
     else x = this.currentLevelData.endX + 40;
     t.group.target = Math.max(b.left + 120, Math.min(b.right - 190, x));
 };
@@ -20234,8 +20244,9 @@ Game.prototype.setTutorialGroupTarget = function () {
 Game.prototype.updateTutorial = function () {
     const t = this.tutorial;
     const p = this.player;
-    // No losing in practice: hearts stay full
-    p.health = Math.max(p.health, 10);
+    // No losing in practice: hearts stay full (except in the heart lessons, where Tofu starts
+    // out hurt so he can see the heart power-ups fill his hearts back up)
+    p.health = Math.max(p.health, t.step === 4 || t.step === 5 ? 2 : 10);
     // The general's group walks over to its spot for this step, then turns to face Tofu
     const G = t.group;
     const d = G.target - G.x;
@@ -20244,7 +20255,7 @@ Game.prototype.updateTutorial = function () {
         // They walk while you can see them, and hurry to catch up while they're off screen
         const offScreen = G.x + 100 < this.camera.x - 40 || G.x - 100 > this.camera.x + this.canvas.width + 40;
         // ... and jog for the last step so they beat Tofu to the finish
-        G.x += Math.sign(d) * Math.min(offScreen ? 14 : t.step === 5 ? 7 : 3.5, Math.abs(d));
+        G.x += Math.sign(d) * Math.min(offScreen ? 14 : t.step === 8 ? 7 : 3.5, Math.abs(d));
         G.facing = Math.sign(d);
     } else {
         G.facing = p.x + p.width / 2 < G.x ? -1 : 1;
@@ -20281,9 +20292,13 @@ Game.prototype.updateTutorial = function () {
             t.enemy.x = this.placeInsideBorders(450, t.enemy.width);
             t.enemy.facingLeft = t.enemy.x > p.x;
             this.enemies.push(t.enemy);
-        } else if (t.step === 4) {
+        } else if (t.step >= 4 && t.step <= 7) {
+            // One power-up per lesson: heart, golden heart, rapid fire, shield
             this.powerups = [];
-            t.powerup = new RapidFirePowerup(0, 250, this.assets);
+            if (t.step === 4) p.health = 6;          // hurt: 3 hearts
+            if (t.step === 5) p.health = 3;          // badly hurt: 1 and a half hearts
+            const Kind = [HeartPowerup, GoldenHeartPowerup, RapidFirePowerup, ShieldPowerup][t.step - 4];
+            t.powerup = new Kind(0, 250, this.assets);
             t.powerup.x = this.placeInsideBorders(240, t.powerup.width || 30);
             this.powerups.push(t.powerup);
         }
@@ -20294,8 +20309,8 @@ Game.prototype.updateTutorial = function () {
     else if (t.step === 1) done = p.x > 840;
     else if (t.step === 2) done = t.shots >= 3;
     else if (t.step === 3) done = !this.enemies.includes(t.enemy);
-    else if (t.step === 4) done = !this.powerups.includes(t.powerup);
-    else if (t.step === 5 && !G.walking && p.x + p.width >= G.x - 110) {   // reached the general's group at the finish
+    else if (t.step >= 4 && t.step <= 7) done = !this.powerups.includes(t.powerup);
+    else if (t.step === 8 && !G.walking && p.x + p.width >= G.x - 110) {   // reached the general's group at the finish
         t.finishedAt = 1;
         t.talk = 0;
         return;
@@ -20357,23 +20372,31 @@ Game.prototype.renderTofuBaseBackground = function () {
         ctx.beginPath(); ctx.arc(x - off, 243, 5, 0, Math.PI * 2); ctx.stroke();
     }
 
-    // Base buildings and the vehicle yard, repeating every 2400px of background
-    const P = 2400;
+    // Base buildings and the vehicle yard, repeating every 3900px of background
+    const P = 3900;
     const items = [
         [40, 'sign'], [300, 'hq'], [600, 'tent'], [740, 'tent'], [920, 'tower'],
-        [1060, 'barracks'], [1380, 'hangar'], [1690, 'ambulance'], [2140, 'water']
+        [1060, 'barracks'], [1380, 'hangar'], [1846, 'hospital'], [1690, 'ambulance'], [2150, 'water'],
+        [2815, 'barracks2']
     ];
     const k0 = Math.floor((off - 400) / P);
     // An army truck full of troops drives slowly along the back of the base, behind the buildings
+    // and the shooting range
     for (let k = k0; k <= k0 + 2; k++) {
         const sx = k * P + (t * 45) % P - off;
         if (sx > -160 && sx < W + 20) {
             ctx.save();
-            ctx.translate(sx, 300);
+            ctx.translate(sx, 289);
             ctx.scale(0.5, 0.5);
             this.drawArmyCargoTruck(ctx, 0, 0, { moving: true, t });
             ctx.restore();
         }
+    }
+    // The shooting range, in front of the truck
+    const signTroopers = [];
+    for (let k = k0; k <= k0 + 2; k++) {
+        const sx = k * P + 2262 - off;
+        if (sx > -500 && sx < W + 90) signTroopers.push([sx, this.drawShootingRange(ctx, sx, t)]);
     }
     for (let k = k0; k <= k0 + 2; k++) {
         for (const [ix, kind] of items) {
@@ -20382,6 +20405,9 @@ Game.prototype.renderTofuBaseBackground = function () {
             this.drawTofuBaseBuilding(ctx, kind, sx, 304, t);
         }
     }
+
+    // The range's sign trooper, after the buildings so that he stands in front of the water tower
+    signTroopers.forEach(([sx, st]) => this.drawHaltTrooper(ctx, sx + st.x, 303, 0.52, st, t));
 
     // Tofu Alliance troops around the base, drawn like the soldiers in the cutscenes but smaller
     // because they're further back: guards at the HQ door and the watchtower, a pair chatting by
@@ -20406,6 +20432,50 @@ Game.prototype.renderTofuBaseBackground = function () {
         troop(bx + 690, { facing: 1, gunPortDown: true }, 203);
         troop(bx + 752, { facing: -1 }, 204);
         troop(bx + 1010, { facing: -1, gunUp: true }, 205);
+        // Two guards at the front door of the two-level barracks, and three troopers snoozing: one
+        // against the left-hand stairs, and two leaning on each other by the right-hand ones
+        troop(bx + 2892, { facing: -1, gunPort: true }, 206);
+        troop(bx + 2968, { facing: 1, gunPort: true }, 207);
+        const waker = this.getWakerState(t);    // the sleepers wobble when he pokes them
+        // The one on the left half wakes up from the poking, stares at him jumping about, then his
+        // eyes droop and he nods off again
+        let leftAwake = 0;
+        if (waker.stop === 2) {
+            const p = waker.p;
+            leftAwake = p < 2.2 ? 0 : p < 2.9 ? (p - 2.2) / 0.7 : p < 4.3 ? 1 : p < 5.6 ? 1 - (p - 4.3) / 1.3 : 0;
+        }
+        const [poke0, poke1, poke2] = [0, 1, 2].map(i => waker.stop === i ? waker.poke : 0);
+        [[2822, -0.1 - poke2 * 0.09, 208], [3041, 0.13 - poke0 * 0.05 + poke1 * 0.09, 209], [3076, -0.13 - poke0 * 0.09 + poke1 * 0.05, 210]].forEach(([wx, lean, seed]) => {
+            const sx = bx + wx - off;
+            if (sx < -60 || sx > W + 60) return;
+            ctx.save();
+            ctx.translate(sx, feetY);
+            ctx.scale(S, S);                // the same size as the guards by the door
+            this.drawSnoozingTrooper(ctx, lean, seed, t, seed === 208 ? leftAwake : 0);
+            ctx.restore();
+        });
+        // The snoozers' rifles, dropped on the ground in front of them
+        [[2822, 1, 0.05], [3030, 1, -0.04], [3086, -1, 0.05]].forEach(([wx, dir, tilt]) => {
+            const sx = bx + wx - off;
+            if (sx < -60 || sx > W + 60) return;
+            ctx.save();
+            ctx.translate(sx, feetY + 1);
+            ctx.rotate(tilt);
+            ctx.scale(S * dir, S * 0.8);
+            ctx.translate(-8, 0);
+            this.drawTroopRifle(ctx);
+            ctx.restore();
+        });
+        // Their buddy, going from one to the next trying to wake them up without saying a word
+        const wakeX = bx + waker.x - off;
+        if (wakeX > -60 && wakeX < W + 60) {
+            ctx.save();
+            // He walks a little nearer to us, round the guards and the rifles on the ground
+            ctx.translate(wakeX, feetY + (waker.stop >= 0 ? 0 : Math.min(1, Math.sin(waker.u * Math.PI) * 4) * 6));
+            ctx.scale(S, S);
+            this.drawWakingTrooper(ctx, waker, t);
+            ctx.restore();
+        }
         for (let i = 0; i < 4; i++) {
             const step = Math.abs(Math.sin(t * 6 + i * 0.4)) * 3;
             troop(bx + 1110 + along * 150 - mDir * i * 34, { facing: mDir, gunUp: true }, 210 + i, step);
@@ -20414,74 +20484,606 @@ Game.prototype.renderTofuBaseBackground = function () {
     this.renderTofuBaseAidStation(off, k0, P, S, feetY, t);
 };
 
-// Medics helping wounded troops next to the ambulance: a wounded soldier on a stretcher with a
-// medic and a nurse looking after him, and a medic helping a limping soldier with a bandaged
-// head and his arm in a sling walk up and down
+// Medics helping wounded troops next to the ambulance: two medics stand holding a wounded
+// soldier on a stretcher outside the hospital, and a soldier with a bandaged head
+// and leg walks up and down on crutches with a medic beside him
 Game.prototype.renderTofuBaseAidStation = function (off, k0, P, S, feetY, t) {
     const ctx = this.ctx;
     const W = this.canvas.width;
-    // A standing tofu (medic or wounded soldier), drawn small like the other background troops
-    const person = (wx, role, seed, bob = 0, wounded = false) => {
+    // A medic or soldier, drawn small like the other background troops
+    const person = (wx, role, seed, bob = 0, crutches = false) => {
         const sx = wx - off;
         if (sx < -60 || sx > W + 60) return;
         ctx.save();
         ctx.translate(sx, feetY - bob);
         ctx.scale(S, S);
-        this.drawTofuPilot(ctx, -23, 0, { role, pose: 'seated', t, seed, happy: !wounded });
-        if (wounded) this.drawBandages(ctx, -23, 0, true);
+        this.drawTofuPilot(ctx, -23, 0, { role, pose: 'seated', t, seed, happy: !crutches });
+        if (crutches) {
+            this.drawBandages(ctx, -23, 0);
+            this.drawCrutches(ctx, bob / S, t);
+        }
         ctx.restore();
     };
     for (let k = k0; k <= k0 + 2; k++) {
         const bx = k * P;
-        // Stretcher on the ground with a wounded soldier lying on it
-        const stX = bx + 1925 - off;
-        if (stX > -120 && stX < W + 120) {
+        // The stretcher party stands outside the hospital, a medic holding each end. They shuffle
+        // on the spot, shifting their weight, and the stretcher rocks a little with them
+        const cx = bx + 1914 - off;
+        if (cx > -120 && cx < W + 120) {
+            const swayA = Math.sin(t * 1.5) * 1.5, swayB = Math.sin(t * 1.5 + 1.7) * 1.5;
+            const liftA = Math.max(0, Math.sin(t * 3)) * 1.5, liftB = Math.max(0, Math.sin(t * 3 + 1.7)) * 1.5;
             ctx.save();
-            ctx.translate(stX, feetY);
+            ctx.translate(cx, feetY);
             ctx.scale(S, S);
+            this.drawTofuPilot(ctx, -92 - 23 + swayA, -liftA, { role: 'medic', pose: 'seated', t, seed: 403, happy: true });
+            this.drawTofuPilot(ctx, 92 - 23 + swayB, -liftB, { role: 'medic', pose: 'seated', t, seed: 402, happy: true });
+            ctx.translate((swayA + swayB) / 2, -18 - (liftA + liftB) / 2);
             this.drawStretcherPatient(ctx);
             ctx.restore();
         }
-        // The medic kneeling... well, bending over him, and a nurse with the medic bag
-        const lean = Math.sin(t * 2) * 2;
-        person(bx + 1990, 'medic', 402, lean > 0 ? lean : 0);
-        person(bx + 1856, 'medic', 403);
-        // A medic helping a limping soldier walk up and down
+        // The soldier on crutches limps up and down with a medic keeping an eye on him
         const w = (t * 0.05) % 2;
         const along = w < 1 ? w : 2 - w;
         const dir = w < 1 ? 1 : -1;
-        const limp = Math.abs(Math.sin(t * 4)) * 4;
-        const wx = bx + 2040 + along * 60;
-        person(wx + dir * 14, 'soldier', 404, limp, true);
-        person(wx - dir * 14, 'medic', 405, limp * 0.5);
+        const limp = Math.abs(Math.sin(t * 3)) * 4;
+        const wx = bx + 2058 + along * 38;
+        person(wx - dir * 20, 'medic', 405, limp * 0.5);
+        person(wx + dir * 20, 'soldier', 404, limp, true);
     }
 };
 
-// A stretcher on little legs with a wounded tofu soldier lying on it, head to the left.
-// Drawn centred on x = 0, floor at y = 0.
+// A stretcher with a wounded tofu soldier lying on it, head to the left, carried by its long
+// handles. Drawn centred on x = 0, with the poles 14 above y = 0.
 Game.prototype.drawStretcherPatient = function (ctx) {
-    const outline = '#1E2414';
-    // Poles, legs and canvas
-    ctx.fillStyle = '#4A3A26';
-    ctx.fillRect(-72, -14, 144, 5);
-    ctx.fillRect(-62, -10, 4, 10); ctx.fillRect(58, -10, 4, 10);
+    // Canvas and poles, with darker grips where the medics hold them
     ctx.fillStyle = '#6B7A45';
     ctx.fillRect(-58, -18, 116, 5);
+    ctx.fillStyle = '#4A3A26';
+    ctx.fillRect(-94, -14, 188, 5);
+    ctx.fillStyle = '#1E1A14';
+    ctx.fillRect(-94, -15, 20, 7);
+    ctx.fillRect(74, -15, 20, 7);
     // The trooper lying on his back, head to the left: the same tofu soldier as in the
     // cutscenes (olive uniform, bandolier, combat helmet), turned on his side, with a white
     // bandage round his head and a bandaged leg
     ctx.save();
     ctx.translate(52, -18 - 23);
     ctx.rotate(-Math.PI / 2);
-    this.drawTofuPilot(ctx, -23, 0, { role: 'soldier', pose: 'seated', t: 0, seed: 401, happy: true });
-    this.drawBandages(ctx, -23, 0, false);
+    this.drawTofuPilot(ctx, -23, 0, { role: 'soldier', pose: 'seated', t: 0, seed: 401, happy: false });
+    this.drawBandages(ctx, -23, 0);
     ctx.restore();
 };
 
+// A cartoony sniper rifle in the same colours as the troops' rifles: chunky wooden stock with a
+// cheek rest, a long barrel with a fat muzzle brake, a big scope with a shiny blue lens, a bolt
+// handle and a folding bipod. Drawn pointing right, held at (0, 0), muzzle at x = 80.
+Game.prototype.drawSniperRifle = function (ctx) {
+    const WOOD = '#5D4037', STEEL = '#546E7A', DARK = '#37474F';
+    const part = (color, draw) => {
+        ctx.fillStyle = color;
+        ctx.beginPath(); draw(); ctx.fill(); ctx.stroke();
+    };
+    ctx.save();
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 1.5;
+    ctx.lineJoin = 'round';
+    // Bipod legs under the barrel
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(46, 2); ctx.lineTo(40, 17); ctx.moveTo(46, 2); ctx.lineTo(53, 17); ctx.stroke();
+    ctx.lineWidth = 1.5;
+    // Wooden stock with a rubber butt pad and a raised cheek rest
+    part(WOOD, () => { ctx.moveTo(-38, -5); ctx.lineTo(-30, -7); ctx.lineTo(-18, -5); ctx.lineTo(-14, 5); ctx.lineTo(-24, 5); ctx.lineTo(-38, 11); ctx.closePath(); });
+    part('#1C1C1C', () => ctx.roundRect(-41, -6, 4, 18, 1.5));
+    // Long barrel and fat muzzle brake
+    part(STEEL, () => ctx.rect(20, -3, 48, 5));
+    part(DARK, () => ctx.roundRect(67, -5.5, 13, 10, 2));
+    ctx.fillStyle = '#111';
+    ctx.fillRect(71, -3.5, 1.8, 6); ctx.fillRect(75, -3.5, 1.8, 6);
+    // Receiver, wooden handguard and magazine
+    part(WOOD, () => ctx.roundRect(14, -4, 26, 9, 3));
+    part(STEEL, () => ctx.roundRect(-18, -6, 34, 11, 2));
+    part(DARK, () => ctx.rect(3, 5, 9, 9));
+    // Bolt handle with a round knob
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(-8, -1); ctx.lineTo(-12, 5); ctx.stroke();
+    ctx.lineWidth = 1.5;
+    part('#B0BEC5', () => ctx.arc(-12, 6, 2.6, 0, Math.PI * 2));
+    // Big scope on two mounts, wide at the front with a blue lens
+    ctx.fillStyle = '#111';
+    ctx.fillRect(3, -9, 4, 4); ctx.fillRect(17, -9, 4, 4);
+    part(DARK, () => { ctx.moveTo(-3, -16); ctx.lineTo(3, -14); ctx.lineTo(18, -14); ctx.lineTo(26, -18); ctx.lineTo(33, -18); ctx.lineTo(33, -5); ctx.lineTo(26, -5); ctx.lineTo(18, -8); ctx.lineTo(3, -8); ctx.lineTo(-3, -7); ctx.closePath(); });
+    part('#4FC3F7', () => ctx.ellipse(33, -11.5, 2.6, 6.2, 0, 0, Math.PI * 2));
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+    ctx.beginPath(); ctx.arc(32.6, -14, 1.3, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+};
+
+// The troops' ordinary rifle, pointing right and held at (0, 0): stock end at x = -34, muzzle at 50
+Game.prototype.drawTroopRifle = function (ctx) {
+    ctx.fillStyle = '#5D4037';
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-34, -3); ctx.lineTo(-18, -4); ctx.lineTo(-18, 5); ctx.lineTo(-34, 8);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();                                   // stock
+    ctx.fillStyle = '#546E7A';
+    ctx.beginPath();
+    ctx.rect(-18, -5, 38, 9);
+    ctx.fill(); ctx.stroke();                                   // receiver
+    ctx.beginPath();
+    ctx.rect(20, -2, 30, 4);
+    ctx.fill(); ctx.stroke();                                   // barrel
+    ctx.fillStyle = '#37474F';
+    ctx.beginPath();
+    ctx.rect(2, 4, 8, 12);
+    ctx.fill(); ctx.stroke();                                   // magazine
+    ctx.beginPath();
+    ctx.rect(-6, -9, 12, 4);
+    ctx.fill(); ctx.stroke();                                   // scope
+};
+
+// A tofu soldier fast asleep, sitting on the ground (centre x = 0, ground y = 0) and leaning by
+// lean radians, breathing slowly with Z's floating up from his head
+// awake (0..1) is how far he has woken up: he sits up straighter, opens his eyes and stops snoring
+Game.prototype.drawSnoozingTrooper = function (ctx, lean, seed, t, awake = 0) {
+    lean *= 1 - awake * 0.8;
+    const breath = Math.sin(t * 2 + seed);
+    // Slumped down low: the bottom of his body is squashed out of sight behind his legs
+    ctx.save();
+    ctx.beginPath(); ctx.rect(-80, -140, 160, 140); ctx.clip();
+    ctx.rotate(lean);
+    ctx.scale(1 - breath * 0.012, 1 + breath * 0.025);
+    this.drawTofuPilot(ctx, -23, 21 - awake * 5, { role: 'soldier', pose: 'seated', asleep: true, awake, seed, t });
+    ctx.restore();
+    // Legs flopped out in front of him, boots pointing up
+    ctx.strokeStyle = ctx.fillStyle = '#2A241C';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-22, -1); ctx.lineTo(22, -1); ctx.stroke();
+    [-1, 1].forEach(side => {
+        ctx.beginPath(); ctx.moveTo(side * 8, -3); ctx.lineTo(side * 24, 1); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(side * 26, -2, 3.5, 5, side * 0.3, 0, Math.PI * 2); ctx.fill();
+    });
+    // Z's drift up, growing and fading
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    const headX = Math.sin(lean) * 66;
+    for (let i = 0; i < 3; i++) {
+        const u = (t * 0.3 + seed * 0.37 + i / 3) % 1;
+        ctx.globalAlpha = Math.min(1, u * 5, (1 - u) * 2.5) * Math.max(0, 1 - awake * 2);
+        ctx.font = `bold ${Math.round(14 + u * 14)}px Arial`;
+        const zx = headX + 20 + u * 22 + Math.sin(u * 9) * 4, zy = -73 - u * 46;
+        ctx.strokeStyle = '#1F3A5F';
+        ctx.lineWidth = 4;
+        ctx.strokeText('Z', zx, zy);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('Z', zx, zy);
+    }
+    ctx.restore();
+};
+
+// The waking trooper's rounds. He tries each sleeper in turn for 8 seconds, walks on to the next
+// one, and goes back to the first after the last. Each try (p counts its seconds) is 0-3 poking,
+// 3-5.5 jumping and waving his arms, 5.5-8 giving up with a shrug.
+// x is where he stands in background pixels, side is which side of him the sleeper is on.
+const WAKE_TRY = 8, WAKE_SPEED = 70;
+const WAKE_STOPS = [
+    { x: 3118, side: -1 },      // right-hand one of the pair
+    { x: 3003, side: 1 },       // left-hand one of the pair
+    { x: 2864, side: -1 }       // the one by the left-hand stairs
+];
+Game.prototype.getWakerState = function (t) {
+    const n = WAKE_STOPS.length;
+    const walks = WAKE_STOPS.map((stop, i) => Math.abs(WAKE_STOPS[(i + 1) % n].x - stop.x) / WAKE_SPEED);
+    let c = t % (n * WAKE_TRY + walks.reduce((a, b) => a + b, 0));
+    for (let i = 0; i < n; i++) {
+        const stop = WAKE_STOPS[i], next = WAKE_STOPS[(i + 1) % n];
+        if (c < WAKE_TRY) return { stop: i, x: stop.x, side: stop.side, p: c, poke: c < 3 ? Math.max(0, Math.sin(c / 3 * Math.PI * 8)) : 0 };
+        c -= WAKE_TRY;
+        if (c < walks[i]) return { stop: -1, x: stop.x + (next.x - stop.x) * c / walks[i], u: c / walks[i], poke: 0 };
+        c -= walks[i];
+    }
+    return { stop: 0, x: WAKE_STOPS[0].x, side: WAKE_STOPS[0].side, p: 0, poke: 0 };
+};
+
+// A tofu soldier (centre x = 0, feet at y = 0) silently trying to wake the sleeper beside him, or
+// walking on to the next one. st comes from getWakerState.
+Game.prototype.drawWakingTrooper = function (ctx, st, t) {
+    if (st.stop < 0) {
+        // Walking: a bouncy step with his arms swinging
+        const step = Math.sin(t * 9);
+        ctx.save();
+        ctx.translate(0, -Math.abs(step) * 4);
+        ctx.rotate(step * 0.04);
+        this.drawTofuPilot(ctx, -23, 0, { role: 'soldier', pose: 'armed', happy: true, seed: 211, t });
+        ctx.strokeStyle = ctx.fillStyle = '#2A241C';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        [-1, 1].forEach(side => {
+            const hx = side * 27 + step * 7, hy = -25 - Math.abs(step) * 3;
+            ctx.beginPath(); ctx.moveTo(side * 21, -42); ctx.lineTo(hx, hy); ctx.stroke();
+            ctx.beginPath(); ctx.arc(hx, hy, 4, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
+        return;
+    }
+    const p = st.p, poke = st.poke;
+    const poking = p < 3, waving = p >= 3 && p < 5.5;
+    const jump = waving ? Math.abs(Math.sin((p - 3) / 2.5 * Math.PI * 5)) * 13 : 0;
+    const shake = !poking && !waving && p > 6.2 && p < 7.4 ? Math.sin((p - 6.2) * 16) * 2 : 0;
+    ctx.save();
+    ctx.scale(-st.side, 1);                 // drawn with the sleeper on his left; flipped if on his right
+    // Yellow beams shooting out round his head, only while he's jumping and waving
+    ctx.save();
+    ctx.translate(0, -50 - jump);
+    ctx.lineJoin = 'round';
+    for (let i = 0; waving && i < 10; i += st.stop ? 1.5 : 1) {
+        const a = Math.PI * (1.15 + i * (st.stop ? 0.6 : 0.93) / 9);     // a fan over his head, clear of the faces beside him
+        const pulse = (1 + Math.sin(t * 9 + i * 2.1)) / 2;
+        const from = 52, to = from + 24 + pulse * 12;
+        ctx.save();
+        ctx.rotate(a);
+        ctx.fillStyle = '#FFE100';
+        ctx.strokeStyle = '#E09600';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(from, -1.5); ctx.lineTo(to, -4.5); ctx.lineTo(to, 4.5); ctx.lineTo(from, 1.5); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+    }
+    ctx.restore();
+    ctx.save();
+    ctx.translate(shake, -jump);
+    if (poking) ctx.rotate(-0.07 - poke * 0.05);
+    this.drawTofuPilot(ctx, -23, 0, { role: 'soldier', pose: 'armed', happy: poking || waving, seed: 211, t });
+    // Arms from each shoulder: [elbow x, elbow y, hand x, hand y]
+    const w = Math.sin(t * 16) * 7;
+    const left = poking ? [-32, -34, -40 - poke * 13, -31] : waving ? [-36, -56, -34 + w, -84] : [-33, -30, -45, -42];
+    const right = poking ? [31, -30, 22, -22] : waving ? [36, -56, 34 + w, -84] : [33, -30, 45, -42];
+    ctx.strokeStyle = ctx.fillStyle = '#2A241C';
+    ctx.lineWidth = 3;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    [[-21, left], [21, right]].forEach(([shoulder, [ex, ey, hx, hy]]) => {
+        ctx.beginPath(); ctx.moveTo(shoulder, -42); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+        ctx.beginPath(); ctx.arc(hx, hy, 4, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+    if (poke > 0.6) {
+        // Little lines where the poke lands
+        ctx.save();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        [[-52, -44, -54, -53], [-60, -40, -67, -46], [-44, -44, -40, -52]].forEach(([x1, y1, x2, y2]) => {
+            ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        });
+        ctx.restore();
+    }
+    ctx.restore();
+};
+
+// The base's shooting range, about 490 wide with its left edge at x: three soldiers under a
+// wooden shelter fire sniper rifles over sandbags at bullseye targets in front of a big dirt
+// bank. Every shot leaves a bullet hole that stays there; now and then one misses and clangs
+// into the steel wall that shields the barracks. After ten shots each,
+// one trooper holds up a HALT FIRE sign while another swaps the targets.
+Game.prototype.drawShootingRange = function (ctx, x, t) {
+    const S = 0.52;
+    const holder = this.tutorial || this;           // a new training session gets fresh targets
+    if (holder.rangeStart === undefined) holder.rangeStart = t;
+    ctx.save();
+    ctx.translate(x, 0);
+    ctx.lineJoin = 'round';
+    const FAR = 140;                                // how far the targets are set back from the shelter
+    // Tall, thin steel wall standing in the back of the dirt bank, protecting the barracks from
+    // shots that miss
+    const WALL = FAR + 294, WALL_W = 7, WALL_TOP = 162;
+    ctx.fillStyle = '#4A5157';
+    ctx.strokeStyle = '#22272B';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(WALL + WALL_W, 204); ctx.lineTo(WALL + 26, 298); ctx.lineTo(WALL + 22, 298); ctx.lineTo(WALL + WALL_W, 218); ctx.closePath(); ctx.fill(); ctx.stroke();   // brace
+    const steel = ctx.createLinearGradient(WALL, 0, WALL + WALL_W, 0);
+    steel.addColorStop(0, '#C3CBD1'); steel.addColorStop(0.4, '#98A2AA'); steel.addColorStop(1, '#6B757D');
+    ctx.fillStyle = steel;
+    ctx.beginPath(); ctx.rect(WALL, WALL_TOP, WALL_W, 297 - WALL_TOP); ctx.fill(); ctx.stroke();
+    ctx.lineWidth = 1;
+    for (let y = WALL_TOP + 28; y < 300; y += 28) { ctx.beginPath(); ctx.moveTo(WALL, y); ctx.lineTo(WALL + WALL_W, y); ctx.stroke(); }     // plate joins
+    ctx.fillStyle = '#3F474D';
+    for (let y = WALL_TOP + 5; y < 300; y += 28) [0, 18].forEach(dy => {                                                               // rivets
+        ctx.beginPath(); ctx.arc(WALL + WALL_W - 2, y + dy, 0.9, 0, Math.PI * 2); ctx.fill();
+    });
+    // Dirt bank that stops the bullets
+    ctx.save();
+    ctx.translate(FAR, 0);
+    ctx.fillStyle = '#9A7B52';
+    ctx.strokeStyle = '#6B5236';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(196, 298);
+    ctx.quadraticCurveTo(232, 290, 246, 252);
+    ctx.quadraticCurveTo(254, 236, 272, 236);
+    ctx.quadraticCurveTo(292, 238, 298, 266);
+    ctx.quadraticCurveTo(303, 292, 318, 298);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#5C8A3C';                      // grass growing over the top
+    ctx.beginPath();
+    ctx.moveTo(244, 257);
+    ctx.quadraticCurveTo(254, 234, 272, 234);
+    ctx.quadraticCurveTo(292, 236, 299, 268);
+    ctx.quadraticCurveTo(288, 250, 280, 252);
+    ctx.quadraticCurveTo(270, 244, 262, 250);
+    ctx.quadraticCurveTo(252, 248, 244, 257);
+    ctx.fill();
+    ctx.fillStyle = '#7F6340';                      // stones and old bullet marks
+    [[238, 282], [256, 270], [270, 284], [286, 274], [264, 260], [292, 290]].forEach(([dx, y]) => {
+        ctx.beginPath(); ctx.arc(dx, y, 1.8, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+    // Wooden shelter: gravel floor, posts and a green roof with the sign along the front
+    ctx.fillStyle = '#B5A98C';
+    ctx.beginPath(); ctx.roundRect(-2, 279, 142, 19, 4); ctx.fill();
+    ctx.fillStyle = '#7A5A36';
+    [4, 128].forEach(px => ctx.fillRect(px, 214, 5, 72));
+    ctx.fillStyle = '#4B5A2E';
+    ctx.strokeStyle = '#2A241C';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(-6, 212); ctx.lineTo(10, 197); ctx.lineTo(128, 197); ctx.lineTo(144, 212); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#EFE3C2';
+    ctx.beginPath(); ctx.rect(-6, 211, 150, 15); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#2E5D2A';
+    ctx.font = 'bold 11px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('SHOOTING RANGE', 69, 222.5);
+
+    // Three lanes, back to front: [soldier x, target x, ground y]
+    const LANES = [[92, FAR + 256, 283], [56, FAR + 228, 289], [20, FAR + 200, 295]];
+    // The soldiers take turns: ten shots each, then they hold their fire. The sign trooper walks out
+    // from the water tower and stands in front of them with his HALT FIRE sign while another trooper
+    // comes out from behind the steel wall, puts up three new targets and goes back to safety. Then
+    // the sign trooper walks back to the tower and the shooting starts again.
+    const SHOTS = 30, GAP = 1.3, WALK = 40, STOP = 1.6;
+    const HOME = [WALL + 30, 300];
+    const spots = LANES.map(([, targetX, y]) => [targetX + 21, y + 2]);
+    const legs = [];                                // his route: { from, to, start, end }
+    const TOWER = -66, FRONT = 178, SIGN_TIME = (FRONT - TOWER) / 70;      // where the sign trooper waits and stands
+    const signOut = (SHOTS - 1) * GAP + 0.75;                              // once the last shot has landed
+    let clock = signOut + SIGN_TIME + 0.3, at = HOME;
+    [...spots, HOME].forEach(to => {
+        const start = clock;
+        clock += Math.abs(to[0] - at[0]) / WALK;
+        legs.push({ from: at, to, start, end: clock });
+        clock += STOP;
+        at = to;
+    });
+    const signBack = legs[3].end + 0.5, ROUND = signBack + SIGN_TIME + 0.5;
+    const total = Math.max(0, t - holder.rangeStart), round = Math.floor(total / ROUND), u = total - round * ROUND;
+    // Shots are numbered from when the training started, and shot n always lands in the same place.
+    // Every seventh one misses, sails over the target and the dirt bank, and hits the wall. (Seven,
+    // so that the misses are shared out between the three soldiers.)
+    const missed = n => n % 7 === 4;
+    const wallHitY = n => 180 + this.sceneryRand(n, 91) * 15;
+    const flight = n => missed(n) ? 0.45 : 0.35;    // seconds in the air
+    const holeAt = n => {
+        const a = this.sceneryRand(n, 71) * Math.PI * 2, d = Math.sqrt(this.sceneryRand(n, 81)) * 0.82;
+        return [Math.cos(a) * d * 8.25, Math.sin(a) * d * 11];
+    };
+    const landed = g => u >= g * GAP + flight(round * SHOTS + g);
+    const holesIn = lane => {
+        const holes = [];
+        for (let g = lane; g < SHOTS; g += 3) if (landed(g) && !missed(round * SHOTS + g)) holes.push(holeAt(round * SHOTS + g));
+        return holes;
+    };
+    // Dents and bright scrapes in the wall from the misses
+    for (let n = Math.max(0, round * SHOTS - 60); n < (round + 1) * SHOTS; n++) {
+        if (!missed(n) || (n >= round * SHOTS && !landed(n - round * SHOTS))) continue;
+        const y1 = wallHitY(n);
+        ctx.fillStyle = '#E8EDF0';
+        ctx.beginPath(); ctx.ellipse(WALL + 1.8, y1, 2.2, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#2B3034';
+        ctx.beginPath(); ctx.ellipse(WALL + 1.6, y1, 1.3, 1.3, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    LANES.forEach(([soldierX, targetX, y], i) => {
+        const gunY = y - 34 * S, muzzle = soldierX + 82 * S;
+        let g = -1;                                                 // this lane's latest shot of the round
+        for (let k = i; k < SHOTS && u >= k * GAP; k += 3) g = k;
+        const shot = round * SHOTS + g, p = g < 0 ? 99 : u - g * GAP;      // p: seconds since he fired
+        const miss = missed(shot), FLY = flight(shot);
+        const hitX = miss ? WALL : targetX, hitY = miss ? wallHitY(shot) : gunY + holeAt(shot)[1];
+        const since = p - FLY;                                      // seconds since the hit
+        ctx.fillStyle = '#7A5A36';
+        ctx.fillRect(targetX - 1.5, y - 20, 3, 20);
+        const swap = u - legs[i].end;                               // seconds since the trooper got to this target
+        if (swap < 0 || swap >= 1.4) this.drawRangeTarget(ctx, targetX, gunY, swap < 0 ? holesIn(i) : []);
+        // Bullet on its way, and a puff of dust when it hits
+        if (p < FLY) {
+            const bx = muzzle + (hitX - muzzle) * (p / FLY);
+            ctx.fillStyle = '#FFD54F';
+            ctx.fillRect(Math.max(muzzle, bx - 12), gunY + (hitY - gunY) * (p / FLY) - 1, Math.min(12, bx - muzzle), 2);
+        } else if (miss && since < 0.4) {
+            // Clang! Sparks fly back off the steel
+            const u = since / 0.4;
+            ctx.save();
+            ctx.globalAlpha = 1 - u;
+            ctx.lineCap = 'round';
+            for (let n = 0; n < 7; n++) {
+                const a = Math.PI * (0.6 + n * 0.8 / 6), d0 = 3 + u * 14, d1 = d0 + 7 - u * 4;
+                ctx.strokeStyle = n % 2 ? '#FFF59D' : '#FF9800';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(WALL + Math.cos(a) * d0, hitY + Math.sin(a) * d0 + u * u * 8);
+                ctx.lineTo(WALL + Math.cos(a) * d1, hitY + Math.sin(a) * d1 + u * u * 8);
+                ctx.stroke();
+            }
+            ctx.fillStyle = '#FFFDE7';
+            ctx.beginPath(); ctx.arc(WALL, hitY, 5 * (1 - u), 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+        } else if (!miss && since < 0.35) {
+            ctx.fillStyle = `rgba(214, 190, 150, ${0.8 * (1 - since / 0.35)})`;
+            ctx.beginPath(); ctx.arc(targetX + 6, hitY, 4 + since * 22, 0, Math.PI * 2); ctx.fill();
+        }
+        // The soldier, rocked back a little by the shot
+        const kick = p < 0.15 ? (1 - p / 0.15) * 2 : 0;
+        ctx.save();
+        ctx.translate(soldierX - kick, y);
+        ctx.scale(S, S);
+        this.drawArmedCrew(ctx, -23, 0, { gun: 'rifle', sniper: true, role: 'soldier', facing: 1, flashUntil: p < 0.1 ? Date.now() + 50 : 0 }, 301 + i, t);
+        ctx.restore();
+        // Sandbags to shoot over
+        ctx.strokeStyle = '#6E5C3A';
+        ctx.lineWidth = 1;
+        [[17, 0], [27, 0], [22, -5]].forEach(([dx, dy]) => {
+            ctx.fillStyle = '#C8B07A';
+            ctx.beginPath(); ctx.ellipse(soldierX + dx, y - 2 + dy, 6.5, 3.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        });
+    });
+    this.drawTargetTrooper(ctx, { S, u, legs, HOME, posts: LANES.map(([, targetX, y]) => [targetX, y - 34 * S]), holesIn }, t);
+    ctx.restore();
+    // Where the sign trooper is, and how far up his sign is. He's drawn later, over the water tower.
+    const out = Math.max(0, Math.min(1, (u - signOut) / SIGN_TIME, 1 - (u - signBack) / SIGN_TIME));
+    const raised = Math.max(0, Math.min(1, (u - signOut + 0.2) / 0.35, (signBack - u) / 0.35));
+    return { x: TOWER + (FRONT - TOWER) * out, raised, walking: out > 0 && out < 1 };
+};
+
+// One red and white bullseye from the shooting range, centred on (x, y), with its bullet holes.
+Game.prototype.drawRangeTarget = function (ctx, x, y, holes) {
+    [[11, '#FFFFFF'], [7.5, '#D32F2F'], [4.5, '#FFFFFF'], [2, '#D32F2F']].forEach(([rad, color], n) => {
+        ctx.fillStyle = color;
+        ctx.beginPath(); ctx.ellipse(x, y, rad * 0.75, rad, 0, 0, Math.PI * 2); ctx.fill();
+        if (!n) { ctx.strokeStyle = '#2A241C'; ctx.lineWidth = 1.5; ctx.stroke(); }
+    });
+    holes.forEach(([hx, hy]) => {
+        ctx.fillStyle = '#8D8D8D';                                  // torn edge
+        ctx.beginPath(); ctx.arc(x + hx, y + hy, 1.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#111111';
+        ctx.beginPath(); ctx.arc(x + hx, y + hy, 1.05, 0, Math.PI * 2); ctx.fill();
+    });
+};
+
+// The shooting range's sign trooper (centre x, feet at y). raised goes from 0 (sign down behind him,
+// its plain back showing) to 1 (HALT FIRE held up high over his head).
+Game.prototype.drawHaltTrooper = function (ctx, x, y, S, { raised, walking }, t) {
+    const v = raised * raised * (3 - 2 * raised);
+    const step = walking ? Math.sin(t * 9) : 0;
+    y -= Math.abs(step) * 4 * S;                    // a bouncy walk
+    const sway = walking ? step * 1.5 : Math.sin(t * 6) * 1.5 * v;
+    const signX = x + sway, signY = y - 13 - v * 56;
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = v > 0.5 ? '#D32F2F' : '#A9743F';
+    ctx.strokeStyle = '#2A241C';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(signX - 18, signY - 12, 36, 24, 3); ctx.fill(); ctx.stroke();
+    if (v > 0.5) {
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.roundRect(signX - 16, signY - 10, 32, 20, 2); ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 9px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('HALT', signX, signY - 1);
+        ctx.fillText('FIRE', signX, signY + 8);
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(S, S);
+    ctx.rotate(step * 0.04);
+    this.drawTofuPilot(ctx, -23, 0, { role: 'soldier', pose: 'armed', happy: true, seed: 213, t });
+    ctx.restore();
+    // Both hands on the edges of the sign
+    ctx.strokeStyle = ctx.fillStyle = '#2A241C';
+    ctx.lineWidth = 3 * S;
+    ctx.lineCap = 'round';
+    [-1, 1].forEach(side => {
+        const hx = signX + side * 16, hy = signY + 9 * v;
+        ctx.beginPath(); ctx.moveTo(x + side * 21 * S, y - 42 * S); ctx.lineTo(hx, hy); ctx.stroke();
+        ctx.beginPath(); ctx.arc(hx, hy, 4 * S, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+};
+
+// The trooper who changes the shooting range's targets. He waits behind the steel wall while the
+// others shoot, then walks to each post, takes the old target off and hangs a new one. u is the
+// time into the round and legs is his route, both from drawShootingRange.
+Game.prototype.drawTargetTrooper = function (ctx, { S, u, legs, HOME, posts, holesIn }, t) {
+    const ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+    const leg = legs.filter(l => u >= l.start).pop();
+    const walking = !!leg && u < leg.end;
+    const k = walking ? (u - leg.start) / (leg.end - leg.start) : 1;
+    const x = leg ? leg.from[0] + (leg.to[0] - leg.from[0]) * k : HOME[0];
+    const y = leg ? leg.from[1] + (leg.to[1] - leg.from[1]) * k : HOME[1];
+    const step = walking ? Math.sin(t * 9) : 0, hop = Math.abs(step) * 4;
+    const stackX = x + 15, stackY = y - (22 + hop) * S;             // the pile under his arm
+    // The target he is moving right now, if any: the old one to the pile, or a new one to its post
+    const stop = legs.indexOf(leg), swap = leg && !walking && stop < 3 ? u - leg.end : -1;
+    let moving = null;
+    if (swap >= 0 && swap < 1.4) {
+        const [postX, postY] = posts[stop];
+        const v = swap < 0.5 ? ease(swap / 0.5) : swap < 0.9 ? 1 : 1 - ease((swap - 0.9) / 0.5);
+        moving = { x: postX + (stackX - postX) * v, y: postY + (stackY - postY) * v - Math.sin(v * Math.PI) * 5, holes: swap < 0.5 ? holesIn(stop) : [], shown: swap < 0.5 || swap >= 0.9 };
+    }
+    ctx.save();
+    ctx.translate(x, y - hop * S);
+    ctx.scale(S, S);
+    ctx.rotate(step * 0.04);
+    this.drawTofuPilot(ctx, -23, 0, { role: 'soldier', pose: 'armed', happy: true, seed: 212, t });
+    ctx.restore();
+    // The pile: new ones at the back, the shot-up ones he has collected in front. Behind the wall
+    // he puts the old ones down and later picks up three more.
+    const taken = legs.slice(0, 3).filter(l => u >= l.end + 0.5).length;
+    const hung = legs.slice(0, 3).filter(l => u >= l.end + 0.9).length;
+    const pile = [];
+    for (let n = hung; n < 3; n++) pile.push([]);
+    for (let n = 0; n < taken; n++) pile.push(holesIn(n));
+    const held = u < legs[0].start ? ease((u - legs[0].start + 0.7) / 0.6) : u > legs[3].end ? 1 - ease((u - legs[3].end) / 0.6) : 1;
+    ctx.save();
+    ctx.globalAlpha *= held;
+    pile.forEach((holes, n) => this.drawRangeTarget(ctx, stackX + n * 1.6, stackY + (1 - held) * 8 - n * 1.2, holes));
+    ctx.restore();
+    if (moving && moving.shown) this.drawRangeTarget(ctx, moving.x, moving.y, moving.holes);
+    // Arms: the right one round the pile, the left one swinging or working
+    const L = [x - 21 * S, y - (42 + hop) * S], R = [x + 21 * S, y - (42 + hop) * S];
+    const left = moving ? [moving.x + 3, moving.y + 2] : [x + (-27 + step * 7) * S, y - (25 + hop) * S];
+    const right = held > 0.5 ? [stackX + 3, stackY + 3] : [x + 27 * S, y - 25 * S];
+    ctx.strokeStyle = ctx.fillStyle = '#2A241C';
+    ctx.lineWidth = 3 * S;
+    ctx.lineCap = 'round';
+    [[L, left], [R, right]].forEach(([from, to]) => {
+        ctx.beginPath(); ctx.moveTo(...from); ctx.lineTo(...to); ctx.stroke();
+        ctx.beginPath(); ctx.arc(...to, 4 * S, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.lineCap = 'butt';
+};
+
+// Two wooden crutches for a standing soldier (feet centred on x = 0, groundY = 0): a padded top
+// under each arm, a hand grip, and a rubber foot. lift is how far he has hopped off the ground;
+// the crutches stay planted while he swings between them.
+Game.prototype.drawCrutches = function (ctx, lift, t) {
+    const swing = Math.sin(t * 3) * 4;
+    [-1, 1].forEach(side => {
+        const topX = side * 27, topY = -48, footX = side * 34 + swing, footY = lift;
+        const midX = topX + (footX - topX) * 0.42, midY = topY + (footY - topY) * 0.42;
+        ctx.strokeStyle = '#5A3A1C';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(topX, topY); ctx.lineTo(footX, footY - 2); ctx.stroke();
+        ctx.strokeStyle = '#C99355';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.moveTo(topX, topY); ctx.lineTo(footX, footY - 2); ctx.stroke();
+        // Armpit pad, hand grip and rubber foot
+        ctx.strokeStyle = '#2A241C';
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(topX - 6, topY); ctx.lineTo(topX + 6, topY); ctx.stroke();
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(midX - 5, midY); ctx.lineTo(midX + 5, midY); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(footX - 2, footY - 2); ctx.lineTo(footX + 2, footY - 2); ctx.stroke();
+    });
+    ctx.lineCap = 'butt';
+};
+
 // White bandages on a wounded tofu soldier (drawn in drawTofuPilot's coordinates: left edge,
-// feet at groundY): a bandage wrapped round the head under the helmet, a wrapped leg, and,
-// for one who's standing, his arm in a white sling
-Game.prototype.drawBandages = function (ctx, left, groundY, sling) {
+// feet at groundY): a bandage wrapped round the head under the helmet, and a wrapped leg
+Game.prototype.drawBandages = function (ctx, left, groundY) {
     const top = groundY - 76;
     ctx.save();
     ctx.fillStyle = '#FAFAFA';
@@ -20493,22 +21095,6 @@ Game.prototype.drawBandages = function (ctx, left, groundY, sling) {
     // Bandaged leg
     ctx.fillRect(left + 9, groundY - 16, 9, 10);
     ctx.strokeRect(left + 9, groundY - 16, 9, 10);
-    if (sling) {
-        // Sling strap over the shoulder and the arm resting in it
-        ctx.strokeStyle = '#FAFAFA';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(left + 40, top + 24); ctx.lineTo(left + 16, top + 46);
-        ctx.stroke();
-        ctx.fillStyle = '#FAFAFA';
-        ctx.strokeStyle = '#BDBDBD';
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.roundRect(left + 8, top + 40, 26, 10, 4); ctx.fill(); ctx.stroke();
-        // A small red cross on the sling
-        ctx.fillStyle = '#D32F2F';
-        ctx.fillRect(left + 19.5, top + 41.5, 3, 7);
-        ctx.fillRect(left + 17.5, top + 43.5, 7, 3);
-    }
     ctx.restore();
 };
 
@@ -20624,6 +21210,92 @@ Game.prototype.drawTofuBaseBuilding = function (ctx, kind, x, B, t) {
         ctx.fillStyle = '#FFF8E1';
         ctx.font = 'bold 11px Arial';
         ctx.fillText('BARRACKS', x + 125, B - 76);
+    } else if (kind === 'barracks2') {
+        // Two-level barracks: the same walls and green roof as the first one, with a balcony along
+        // the upper floor, a big staircase up to it at each end and steps up to the front door
+        const F = B - 54;                                   // upper floor level
+        ctx.fillStyle = '#B8B29A';
+        ctx.fillRect(x, B - 112, 250, 112);
+        ctx.fillStyle = '#4E6B2E';
+        ctx.beginPath();
+        ctx.moveTo(x - 8, B - 110); ctx.lineTo(x + 20, B - 140); ctx.lineTo(x + 230, B - 140); ctx.lineTo(x + 258, B - 110); ctx.closePath();
+        ctx.fill();
+        // Upper floor: windows and two doors out to the balcony
+        windows(x + 14, B - 98, 2, 28, 18, 18);
+        windows(x + 106, B - 98, 2, 28, 18, 18);
+        windows(x + 200, B - 98, 1, 28, 18, 18);
+        ctx.fillStyle = '#4A3B28';
+        [72, 166].forEach(dx => ctx.fillRect(x + dx, F - 36, 22, 36));
+        // Ground floor: windows either side of the front door
+        windows(x + 14, B - 38, 3, 30, 18, 18);
+        windows(x + 158, B - 38, 3, 30, 18, 18);
+        ctx.fillStyle = '#4A3B28';
+        ctx.fillRect(x + 113, B - 42, 24, 33);
+        ctx.strokeStyle = '#6E737A';                        // concrete steps up to the front door
+        ctx.lineWidth = 1;
+        [[-8, 9, 40], [-13, 6, 50], [-18, 3, 60]].forEach(([dx, up, w]) => {
+            ctx.fillStyle = '#C4C8CC';
+            ctx.fillRect(x + 113 + dx, B - up, w, 4);
+            ctx.strokeRect(x + 113 + dx, B - up, w, 4);
+        });
+        ctx.fillStyle = '#C9A227';                          // door knobs
+        [[90, F - 17], [184, F - 17], [132, B - 25]].forEach(([dx, y]) => {
+            ctx.beginPath(); ctx.arc(x + dx, y, 1.6, 0, Math.PI * 2); ctx.fill();
+        });
+        // On the balcony, behind the railing: a captain in the middle keeping watch, a guard at
+        // the right-hand end and a soldier walking up and down on the left
+        const onBalcony = (dx, draw) => {
+            ctx.save();
+            ctx.translate(x + dx, F + 1);
+            ctx.scale(0.5, 0.5);
+            draw();
+            ctx.restore();
+        };
+        const walk = (t * 0.14) % 2, out = walk < 1;
+        onBalcony(12 + (out ? walk : 2 - walk) * 74, () => {
+            ctx.translate(0, -Math.abs(Math.sin(t * 6)) * 3);
+            this.drawArmedCrew(ctx, -23, 0, { gun: 'rifle', role: 'soldier', facing: out ? 1 : -1, gunUp: true }, 231, t);
+        });
+        onBalcony(129, () => this.drawTofuPilot(ctx, -23, 0, { role: 'captain', pose: 'seated', happy: true, seed: 232, t }));
+        onBalcony(222, () => this.drawArmedCrew(ctx, -23, 0, { gun: 'rifle', role: 'soldier', facing: 1, gunPort: true }, 233, t));
+        // Balcony floor and railing
+        ctx.fillStyle = '#7B828A';
+        ctx.fillRect(x - 14, F, 278, 5);
+        ctx.strokeStyle = '#3F454B';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x - 14, F - 16); ctx.lineTo(x + 264, F - 16);
+        for (let bx = x - 14; bx <= x + 264; bx += 278 / 23) { ctx.moveTo(bx, F - 16); ctx.lineTo(bx, F); }
+        ctx.stroke();
+        // A big staircase at each end: solid steps from the ground up to the balcony, with a handrail
+        const steps = 9, run = 6.5, rise = 54 / steps;
+        [[x - 14, -1], [x + 264, 1]].forEach(([topX, side]) => {
+            const footX = topX + side * steps * run;
+            ctx.fillStyle = '#A9AEB4';
+            ctx.strokeStyle = '#4A5056';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(topX, B); ctx.lineTo(topX, F);
+            for (let n = 0; n < steps; n++) {
+                ctx.lineTo(topX + side * (n + 1) * run, F + n * rise);
+                ctx.lineTo(topX + side * (n + 1) * run, F + (n + 1) * rise);
+            }
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#E3E6E8';                      // light catching the top of each step
+            for (let n = 0; n < steps; n++) ctx.fillRect(Math.min(topX + side * n * run, topX + side * (n + 1) * run), F + n * rise, run, 2);
+            ctx.strokeStyle = '#3F454B';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(topX, F); ctx.lineTo(topX, F - 18); ctx.lineTo(footX, B - 24); ctx.lineTo(footX, B - rise);
+            for (let n = 3; n < steps; n += 3) { ctx.moveTo(topX + side * n * run, F - 18 + n * (rise - 6 / steps)); ctx.lineTo(topX + side * n * run, F + n * rise); }
+            ctx.stroke();
+        });
+        // Sign on the roof
+        ctx.fillStyle = '#2E7D32';
+        ctx.fillRect(x + 75, B - 134, 100, 18);
+        ctx.fillStyle = '#FFF8E1';
+        ctx.font = 'bold 13px Arial';
+        ctx.fillText('BARRACKS', x + 125, B - 125);
     } else if (kind === 'hangar') {
         ctx.fillStyle = '#7A8088';
         ctx.beginPath();
@@ -20666,6 +21338,49 @@ Game.prototype.drawTofuBaseBuilding = function (ctx, kind, x, B, t) {
             ctx.scale(0.6, 0.6);
             this.drawJeep(ctx, 0, 0, { t });
         }
+    } else if (kind === 'hospital') {
+        // Tofu Alliance field hospital: a long, low white building (one level) with a red stripe,
+        // a row of windows, glass doors under a red awning, and its name and a red cross on the roof
+        // sign, where they show over the heads of the medics and wounded troops in front
+        const w = 286, top = B - 84;
+        ctx.fillStyle = '#F2EFE6';
+        ctx.fillRect(x, top, w, 84);
+        ctx.fillStyle = '#D8D3C4';
+        ctx.fillRect(x - 6, top - 6, w + 12, 8);
+        ctx.fillStyle = '#C62828';
+        ctx.fillRect(x, top + 8, w, 5);
+        windows(x + 14, top + 22, 3, 34, 22, 22);
+        windows(x + 184, top + 22, 3, 34, 22, 22);
+        // Glass doors and red awning
+        ctx.fillStyle = '#8FB8CC';
+        ctx.fillRect(x + 121, B - 50, 44, 50);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+        ctx.fillRect(x + 125, B - 46, 6, 42);
+        ctx.fillRect(x + 147, B - 46, 6, 42);
+        ctx.fillStyle = '#5A6066';
+        ctx.fillRect(x + 142, B - 50, 2, 50);
+        ctx.fillStyle = '#C62828';
+        ctx.beginPath();
+        ctx.moveTo(x + 109, B - 50); ctx.lineTo(x + 177, B - 50); ctx.lineTo(x + 171, B - 62); ctx.lineTo(x + 115, B - 62);
+        ctx.closePath(); ctx.fill();
+        // Roof sign: red cross and HOSPITAL
+        ctx.fillStyle = '#6E757C';
+        ctx.fillRect(x + 90, top - 14, 4, 10);
+        ctx.fillRect(x + 192, top - 14, 4, 10);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#C62828';
+        ctx.lineWidth = 2;
+        ctx.fillRect(x + 73, top - 42, 140, 30);
+        ctx.strokeRect(x + 73, top - 42, 140, 30);
+        ctx.fillStyle = '#D32F2F';
+        ctx.fillRect(x + 87, top - 37, 7, 20);
+        ctx.fillRect(x + 80.5, top - 30.5, 20, 7);
+        ctx.font = 'bold 16px Arial';
+        ctx.fillText('HOSPITAL', x + 156, top - 26);
+        // A Tofu Alliance flag on the corner of the roof
+        ctx.fillStyle = '#6E757C';
+        ctx.fillRect(x + w - 36, top - 50, 3, 46);
+        flag(x + w - 33, top - 50, 28);
     } else if (kind === 'water') {
         ctx.strokeStyle = '#6E757C'; ctx.lineWidth = 4;
         ctx.beginPath();
@@ -21643,7 +22358,7 @@ Game.prototype.renderTutorialBanner = function () {
         tag = 'PRACTICE  \u2022  BRIEFING  (Enter to skip)';
         t.talk = t.brief - i * BRIEF_LINE;
     } else if (t.doneAt) {
-        text = ['Good job!', 'Nice jump!', 'Nice shooting!', 'Enemy down! Great work!', 'Rapid fire! Awesome!', ''][t.step] || 'Good job!';
+        text = ['Good job!', 'Nice jump!', 'Nice shooting!', 'Enemy down! Great work!', 'One heart back!', 'All hearts full!', 'Rapid fire! Awesome!', "Shield's up! Nice!", ''][t.step] || 'Good job!';
         tag = `PRACTICE  \u2022  STEP ${t.step + 1} OF ${steps.length}: ${steps[t.step].title.toUpperCase()}  \u2714`;
     } else {
         text = steps[t.step].text;
@@ -21672,8 +22387,13 @@ Game.prototype.renderTutorialBanner = function () {
         // Same lines as the bubble, in a box that fits between the hearts and the level box
         const shown = text.substring(0, chars).split('\n');
         const all = text.split('\n');
+        // Wide enough for the longest line and for the label on top, which is wider than a short
+        // line like "Nice jump!"
+        const label = 'GENERAL (on the radio):';
+        ctx.font = 'bold 12px Arial';
+        const labelW = ctx.measureText(label).width;
         ctx.font = 'bold 14px Arial';
-        const bw = Math.max(...all.map(l => ctx.measureText(l).width)) + 30;
+        const bw = Math.max(labelW, ...all.map(l => ctx.measureText(l).width)) + 30;
         const bh = 26 + all.length * 18;
         const bx = W / 2 - bw / 2, by = 42;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
@@ -21683,7 +22403,7 @@ Game.prototype.renderTutorialBanner = function () {
         ctx.fillStyle = '#4B5320';
         ctx.font = 'bold 12px Arial';
         ctx.textAlign = 'left';
-        ctx.fillText('GENERAL (on the radio):', bx + 12, by + 13);
+        ctx.fillText(label, bx + 12, by + 13);
         ctx.fillStyle = '#1C1C1C';
         ctx.font = 'bold 14px Arial';
         shown.forEach((l, i) => ctx.fillText(l, bx + 12, by + 32 + i * 18));
