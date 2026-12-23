@@ -20158,7 +20158,7 @@ class Game {
 // pick Leave Practice) you go back to the start of the level you paused, with your score and hearts.
 Game.prototype.startTutorial = function () {
     this.tutorial = {
-        saved: { world: this.currentWorld, level: this.currentLevel, score: this.score, health: this.player.health },
+        saved: { world: this.currentWorld, level: this.currentLevel, score: this.score, health: this.player.health, heliWreck: this.heliWreck },
         step: 0, doneAt: 0, finishedAt: 0,   // doneAt / finishedAt count game frames, so pausing doesn't skip them
         shots: 0, seenBullets: new WeakSet(), enemy: null, powerup: null,
         // The general's welcome briefing (frames), then how long the current line has been spoken
@@ -20196,6 +20196,10 @@ Game.prototype.endTutorial = function () {
     this.currentWorld = saved.world;
     this.startLevel(saved.level);
     this.clearLevelLeftovers();
+    // Put World 1's crashed helicopter mission back. The level starts over, so if the pilots
+    // weren't rescued yet their guards are back at their posts too
+    this.heliWreck = saved.heliWreck;
+    if (this.heliWreck && !this.heliWreck.rescued) this.heliWreck.guards.forEach(guard => { guard.enemy = null; });
     this.score = saved.score;
     this.player.health = saved.health;
     this.player.hasRapidFire = false;
@@ -20332,13 +20336,15 @@ Game.prototype.renderTofuBaseBackground = function () {
     // Clouds
     ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
     const cOff = this.camera.x * 0.05;
-    for (let i = -1; i < 5; i++) {
+    for (let i = 0; i < 5; i++) {
         const cx = ((i * 260 - cOff) % 1300 + 1300) % 1300 - 150;
         const cy = 50 + this.sceneryRand(i, 31) * 50;
+        // Each puff starts its own sub-path (moveTo), or the lines joining them show up as triangles
         ctx.beginPath();
-        ctx.ellipse(cx, cy, 38, 14, 0, 0, Math.PI * 2);
-        ctx.ellipse(cx + 26, cy - 8, 26, 14, 0, 0, Math.PI * 2);
-        ctx.ellipse(cx - 24, cy - 4, 20, 11, 0, 0, Math.PI * 2);
+        [[0, 0, 38, 14], [26, -8, 26, 14], [-24, -4, 20, 11]].forEach(([dx, dy, rx, ry]) => {
+            ctx.moveTo(cx + dx + rx, cy + dy);
+            ctx.ellipse(cx + dx, cy + dy, rx, ry, 0, 0, Math.PI * 2);
+        });
         ctx.fill();
     }
     // Green hills
@@ -20375,8 +20381,8 @@ Game.prototype.renderTofuBaseBackground = function () {
     // Base buildings and the vehicle yard, repeating every 3900px of background
     const P = 3900;
     const items = [
-        [40, 'sign'], [300, 'hq'], [600, 'tent'], [740, 'tent'], [920, 'tower'],
-        [1060, 'barracks'], [1380, 'hangar'], [1846, 'hospital'], [1690, 'ambulance'], [2150, 'water'],
+        [40, 'sign'], [300, 'hq'], [600, 'tent'], [740, 'tent'], [876, 'tower'],
+        [1016, 'barracks'], [1394, 'hangar'], [1846, 'hospital'], [1690, 'ambulance'], [2150, 'water'],
         [2815, 'barracks2']
     ];
     const k0 = Math.floor((off - 400) / P);
@@ -20431,7 +20437,7 @@ Game.prototype.renderTofuBaseBackground = function () {
         troop(bx + 438, { facing: 1, gunPort: true }, 202);
         troop(bx + 690, { facing: 1, gunPortDown: true }, 203);
         troop(bx + 752, { facing: -1 }, 204);
-        troop(bx + 1010, { facing: -1, gunUp: true }, 205);
+        troop(bx + 966, { facing: -1, gunUp: true }, 205);
         // Two guards at the front door of the two-level barracks, and three troopers snoozing: one
         // against the left-hand stairs, and two leaning on each other by the right-hand ones
         troop(bx + 2892, { facing: -1, gunPort: true }, 206);
@@ -20478,10 +20484,376 @@ Game.prototype.renderTofuBaseBackground = function () {
         }
         for (let i = 0; i < 4; i++) {
             const step = Math.abs(Math.sin(t * 6 + i * 0.4)) * 3;
-            troop(bx + 1110 + along * 150 - mDir * i * 34, { facing: mDir, gunUp: true }, 210 + i, step);
+            troop(bx + 1066 + along * 150 - mDir * i * 34, { facing: mDir, gunUp: true }, 210 + i, step);
         }
     }
+    // The captain's mission briefing, between the first barracks and the hangar
+    for (let k = k0; k <= k0 + 2; k++) {
+        const sx = k * P + 1250 - off;
+        if (sx < -250 || sx > W + 30) continue;
+        ctx.save();
+        ctx.translate(sx, feetY);
+        this.drawMissionBriefing(ctx, S, t);
+        ctx.restore();
+    }
+    // Two pilots on their coffee break by the hangar door
+    for (let k = k0; k <= k0 + 2; k++) {
+        const sx = k * P + 1644 - off;
+        if (sx < -60 || sx > W + 60) continue;
+        ctx.save();
+        ctx.translate(sx, feetY);
+        ctx.scale(S, S);
+        this.drawCoffeePilots(ctx, t);
+        ctx.restore();
+    }
     this.renderTofuBaseAidStation(off, k0, P, S, feetY, t);
+};
+
+// Two maintenance troopers working on the Chinook in the hangar, smaller than the troops outside
+// because they're further back. One is up a stepladder turning a bolt under the front rotor with a
+// spanner, stopping to wipe his forehead; the other welds the fuel tank, then lifts his mask to
+// check it. Drawn with the middle of the Chinook at x = 0 and the hangar floor at y = 0.
+Game.prototype.drawChinookMechanics = function (ctx, t) {
+    const INK = '#2A241C', M = 0.42;
+    const ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+    // A mechanic with his own arms: [elbow x, elbow y, hand x, hand y] in his own units
+    const mechanic = (x, y, lean, seed, left, right, extra) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(M, M);
+        ctx.rotate(lean);
+        this.drawTofuPilot(ctx, -23, 0, { role: 'worker', pose: 'armed', happy: true, seed, t });
+        if (extra) extra();
+        ctx.strokeStyle = ctx.fillStyle = INK;
+        ctx.lineWidth = 4;
+        [[-21, left], [21, right]].forEach(([sx, [ex, ey, hx, hy]]) => {
+            ctx.beginPath(); ctx.moveTo(sx, -42); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+            ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
+    };
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+
+    // ---- Up the stepladder, with a spanner on the front rotor ----
+    const p = t % 8, LX = 31, STEP = 21;
+    ctx.strokeStyle = '#F2C230';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(LX - 12, 1); ctx.lineTo(LX - 7, -STEP); ctx.lineTo(LX + 7, -STEP); ctx.lineTo(LX + 12, 1); ctx.stroke();
+    [-6, -13].forEach(y => { ctx.beginPath(); ctx.moveTo(LX - 11 - y * 0.2 - 1, y); ctx.lineTo(LX + 11 + y * 0.2 + 1, y); ctx.stroke(); });
+    const wipe = Math.min(ease((p - 5.6) / 0.4), 1 - ease((p - 7.4) / 0.4));
+    const turn = Math.sin(p * 4) * (1 - wipe);
+    const bolt = [52, -52];                         // on the hump under the rotor
+    const a = 2.55 + turn * 0.35;                   // the spanner's angle round the bolt
+    const grip = [bolt[0] + Math.cos(a) * 11, bolt[1] + Math.sin(a) * 11];
+    ctx.strokeStyle = '#CFD8DC';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(...bolt); ctx.lineTo(...grip); ctx.stroke();
+    ctx.fillStyle = '#CFD8DC';
+    ctx.beginPath(); ctx.arc(bolt[0], bolt[1], 2.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#37474F';
+    ctx.beginPath(); ctx.arc(bolt[0], bolt[1], 1.3, 0, Math.PI * 2); ctx.fill();
+    const rub = Math.sin(t * 10) * 4 * wipe;
+    mechanic(LX, -STEP, 0, 241,
+        [-30, -34 - wipe * 14, -28 + wipe * 16 + rub, -24 - wipe * 44],
+        [31, -48, (grip[0] - LX) / M, (grip[1] + STEP) / M]);
+
+    // ---- On the floor, welding the fuel tank ----
+    const q = (t + 3) % 7, WX = -38;
+    const welding = q < 4.4, mask = Math.min(ease((q + 0.05) / 0.3), 1 - ease((q - 4.6) / 0.3));        // 1 = mask down
+    const spot = [-18, -13];
+    const hand = welding ? [spot[0] - 7 + Math.sin(t * 3), spot[1] + 1] : [-24, -7];
+    mechanic(WX, 1, welding ? 0.1 : 0, 242, [-28, -34, -25, -24],
+        [30, -34, (hand[0] - WX) / M, (hand[1] - 1) / M], () => {
+            // Welding mask, hinged at the hard hat
+            ctx.save();
+            ctx.translate(0, -73);
+            ctx.scale(1, 1 - (1 - mask) * 1.6);
+            ctx.fillStyle = '#37474F';
+            ctx.strokeStyle = INK;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath(); ctx.roundRect(-20, 0, 40, 31, 6); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = welding ? '#B3E5FC' : '#11181C';
+            ctx.fillRect(-13, 9, 26, 9);
+            ctx.restore();
+        });
+    // His torch, and the sparks
+    ctx.strokeStyle = '#90A4AE';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(...hand); ctx.lineTo(hand[0] + 5, hand[1] - 1); ctx.stroke();
+    if (welding) {
+        const flicker = 0.6 + 0.4 * Math.sin(t * 47) * Math.sin(t * 31);
+        const glow = ctx.createRadialGradient(spot[0], spot[1], 0, spot[0], spot[1], 15);
+        glow.addColorStop(0, `rgba(179, 229, 252, ${0.75 * flicker})`);
+        glow.addColorStop(1, 'rgba(179, 229, 252, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(spot[0], spot[1], 15, 0, Math.PI * 2); ctx.fill();
+        for (let i = 0; i < 7; i++) {
+            const life = (t * 2.6 + i / 7) % 1, dir = -2.7 + (i * 2.4) % 2.5;
+            ctx.fillStyle = i % 2 ? '#FFEB3B' : '#FF9800';
+            ctx.globalAlpha = 1 - life;
+            ctx.beginPath(); ctx.arc(spot[0] + Math.cos(dir) * life * 13, spot[1] + Math.sin(dir) * life * 10 + life * life * 14, 1.1, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath(); ctx.arc(spot[0], spot[1], 1.6 + flicker, 0, Math.PI * 2); ctx.fill();
+    }
+    // Red toolbox on the floor between them
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(4, -8, 3, Math.PI, 0); ctx.stroke();
+    ctx.fillStyle = '#D32F2F';
+    ctx.beginPath(); ctx.roundRect(-4, -8, 16, 9, 1.5); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ECEFF1';
+    ctx.fillRect(2.5, -5.5, 3, 2.5);
+    ctx.restore();
+};
+
+// Two helicopter pilots chilling in folding chairs with a crate for a table between them (centre
+// x = 0, ground y = 0). They take turns sipping their coffee, share a laugh, and clink mugs.
+Game.prototype.drawCoffeePilots = function (ctx, t) {
+    const INK = '#2A241C';
+    const p = t % 14;
+    const ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+    const during = (from, to) => Math.min(ease((p - from) / 0.6), 1 - ease((p - to + 0.6) / 0.6));      // 0..1..0
+    const cheers = during(10.6, 13);
+    const laugh = p > 7.9 && p < 10 ? Math.abs(Math.sin((p - 7.9) * 9)) * 2 : 0;
+    const steam = (x, y, seed) => {
+        ctx.lineWidth = 1.8;
+        for (let i = 0; i < 2; i++) {
+            const rise = (t * 0.5 + i * 0.5 + seed) % 1;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${0.85 * Math.sin(rise * Math.PI)})`;
+            const sy = y - 3 - rise * 14, sx = x - 2 + i * 4;
+            ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(sx + 4 * Math.sin(t * 2 + i), sy - 4, sx, sy - 8); ctx.stroke();
+        }
+    };
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    // Crate table with a coffee flask on it
+    ctx.fillStyle = '#A9743F';
+    ctx.strokeStyle = '#4A3A26';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.rect(-11, -20, 22, 20); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-11, -10); ctx.lineTo(11, -10); ctx.stroke();
+    ctx.fillStyle = '#2E7D32';
+    ctx.strokeStyle = INK;
+    ctx.beginPath(); ctx.roundRect(-5, -39, 10, 19, 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#CFD8DC';
+    ctx.beginPath(); ctx.roundRect(-4, -45, 8, 7, 2); ctx.fill(); ctx.stroke();
+
+    // dir: which way the crate is from him. Everything below is drawn round his chair.
+    [[-45, 1, during(1, 3.2), 0], [45, -1, during(4.6, 6.8), 0.35]].forEach(([x, dir, sip, seed], i) => {
+        ctx.save();
+        ctx.translate(x, 0);
+        // Folding chair: crossed legs, seat and a canvas back
+        ctx.strokeStyle = '#78828A';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(-21, 0); ctx.lineTo(20, -17); ctx.moveTo(21, 0); ctx.lineTo(-20, -17); ctx.stroke();
+        ctx.fillStyle = '#33691E';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect(-28, -50, 56, 30, 4); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.roundRect(-26, -19, 52, 6, 3); ctx.fill(); ctx.stroke();
+        // The pilot, sitting back in it (his own standing legs are cut off and drawn stretched out)
+        ctx.save();
+        ctx.translate(0, 1 - laugh);
+        ctx.rotate(-dir * 0.05 + dir * cheers * 0.09 - dir * sip * 0.03);
+        ctx.save();
+        ctx.beginPath(); ctx.rect(-60, -130, 120, 113); ctx.clip();
+        this.drawTofuPilot(ctx, -23, 3, { pose: 'armed', happy: true, seed: 230 + i, t });
+        ctx.restore();
+        // Mug hand: resting on the arm of the chair, up to his mouth, or out for a clink
+        const mix = (a, b, v) => a + (b - a) * v;
+        const hx = dir * mix(mix(30, 9, sip), 36, cheers), hy = mix(mix(-28, -44, sip), -58, cheers);
+        ctx.strokeStyle = ctx.fillStyle = INK;
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(dir * 21, -38); ctx.lineTo(dir * mix(32, 31, sip), mix(-31, -27, sip) - cheers * 13); ctx.lineTo(hx, hy); ctx.stroke();
+        // The other arm lies along his side
+        ctx.beginPath(); ctx.moveTo(-dir * 21, -38); ctx.lineTo(-dir * 28, -29); ctx.lineTo(-dir * 24, -20); ctx.stroke();
+        ctx.beginPath(); ctx.arc(-dir * 24, -20, 4, 0, Math.PI * 2); ctx.fill();
+        // Mug, tipped towards him while he drinks
+        ctx.save();
+        ctx.translate(hx + dir * cheers * 3, hy - 3);
+        ctx.rotate(-dir * sip * 0.55 + dir * cheers * 0.15);
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(-dir * 6, 0, 3.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = i ? '#FFFFFF' : '#D32F2F';
+        ctx.beginPath(); ctx.roundRect(-6, -7, 12, 13, 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#4E2A14';
+        ctx.fillRect(-4.5, -6, 9, 2.5);
+        ctx.restore();
+        ctx.fillStyle = INK;
+        ctx.beginPath(); ctx.arc(hx - dir * 3, hy, 4, 0, Math.PI * 2); ctx.fill();
+        if (sip < 0.3) steam(hx + dir * cheers * 3, hy - 8, seed);
+        ctx.restore();
+        // Legs crossed at the ankles, one foot tapping along
+        const tapFoot = Math.max(0, Math.sin(t * 5 + i * 2)) * 2;
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(-9, -16); ctx.lineTo(6, 0); ctx.lineTo(10, -1); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(9, -16); ctx.lineTo(-6, -tapFoot); ctx.lineTo(-10, -1 - tapFoot * 1.5); ctx.stroke();
+        ctx.restore();
+    });
+    // A little clink where the mugs meet
+    if (p > 11.2 && p < 11.7) {
+        ctx.strokeStyle = '#FFE100';
+        ctx.lineWidth = 2;
+        [-0.6, 0, 0.6].forEach(a => {
+            ctx.beginPath(); ctx.moveTo(Math.sin(a) * 6, -74 - Math.cos(a) * 4); ctx.lineTo(Math.sin(a) * 13, -74 - Math.cos(a) * 11); ctx.stroke();
+        });
+    }
+    ctx.restore();
+};
+
+// A captain showing three troopers the plan on a whiteboard on wheels, without saying a word. He
+// taps the target and the base with his pointer, draws the route, points at each trooper (who nods
+// back), waves them on, they all salute, and then he wipes the route off and starts again.
+// Drawn with the board's left edge at x = 0 and everybody's feet at y = 0; S is the troops' size.
+Game.prototype.drawMissionBriefing = function (ctx, S, t) {
+    const INK = '#2A241C';
+    const p = t % 16;                               // seconds into the briefing
+    const clamp = v => Math.max(0, Math.min(1, v));
+    const ease = v => { v = clamp(v); return v * v * (3 - 2 * v); };
+    const CAPTAIN = 82, TROOPS = [133, 167, 201];
+    const TARGET = [49, -47], BASE = [12, -37];
+    // The route on the board, from the Tofu base to Popcorn's: a curve [x, y] for v = 0..1
+    const route = v => {
+        const a = [18, -40], b = [27, -60], c = [40, -48], w = 1 - v;
+        return [w * w * a[0] + 2 * w * v * b[0] + v * v * c[0], w * w * a[1] + 2 * w * v * b[1] + v * v * c[1]];
+    };
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+
+    // ---- The whiteboard on wheels ----
+    ctx.strokeStyle = '#6E757C';
+    ctx.lineWidth = 2.5;
+    [7, 57].forEach(x => {
+        ctx.beginPath(); ctx.moveTo(x, -30); ctx.lineTo(x, -7); ctx.moveTo(x - 6, -6); ctx.lineTo(x + 6, -6); ctx.stroke();
+    });
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(7, -14); ctx.lineTo(57, -14); ctx.stroke();
+    [1, 13, 51, 63].forEach(x => {
+        ctx.fillStyle = '#23272B';
+        ctx.beginPath(); ctx.arc(x, -2.6, 2.9, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#B0BEC5';
+        ctx.beginPath(); ctx.arc(x, -2.6, 1.1, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.fillStyle = '#FCFDFE';
+    ctx.strokeStyle = '#8A949C';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(0, -74, 64, 46, 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#AEB8BF';                      // pen tray with a red and a blue marker
+    ctx.fillRect(12, -28, 40, 3);
+    ctx.fillStyle = '#D32F2F'; ctx.fillRect(17, -30, 8, 2);
+    ctx.fillStyle = '#1565C0'; ctx.fillRect(28, -30, 8, 2);
+    ctx.fillStyle = '#1A237E';
+    ctx.font = 'bold 8px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('MISSION', 32, -65);
+    ctx.fillRect(13, -63.5, 38, 1);
+    // Tofu base, some hills, and Popcorn circled in red
+    ctx.fillStyle = '#2E7D32';
+    ctx.fillRect(BASE[0] - 5, BASE[1] - 5, 10, 10);
+    ctx.fillStyle = '#FFF8E1';
+    ctx.fillRect(BASE[0] - 2.5, BASE[1] - 2.5, 5, 5);
+    ctx.strokeStyle = '#1565C0';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(23, -33); ctx.lineTo(28, -41); ctx.lineTo(32, -35); ctx.lineTo(35, -39); ctx.lineTo(39, -33); ctx.stroke();
+    if (this.assets.popcornSprite) ctx.drawImage(this.assets.popcornSprite, TARGET[0] - 6, TARGET[1] - 6, 12, 12);
+    ctx.strokeStyle = '#D32F2F';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(TARGET[0], TARGET[1], 8, 0, Math.PI * 2); ctx.stroke();
+    // The route he draws, then wipes off again
+    const drawn = clamp((p - 3.4) / 1.8), wiped = clamp((p - 12.9) / 1.8);
+    if (drawn > 0 && wiped < 1) {
+        ctx.save();
+        ctx.globalAlpha *= 1 - wiped;
+        ctx.strokeStyle = '#D32F2F';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let v = 0; v <= drawn + 0.001; v += 0.05) ctx.lineTo(...route(v));
+        ctx.stroke();
+        if (drawn === 1) {
+            ctx.beginPath(); ctx.moveTo(35.5, -54); ctx.lineTo(40, -48); ctx.lineTo(33, -48.5); ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    // ---- One tofu with his own arms ----
+    // arms: [left, right], each [elbow x, elbow y, hand x, hand y] in the tofu's own units
+    const REST = [[-27, -34, -28, -24], [27, -34, 28, -24]];
+    const person = (x, role, seed, arms, { lean = 0, dip = 0, hop = 0 } = {}) => {
+        ctx.save();
+        ctx.translate(x, -hop);
+        ctx.scale(S, S * (1 - dip * 0.05));
+        ctx.rotate(lean);
+        this.drawTofuPilot(ctx, -23, 0, { role, pose: 'armed', happy: true, seed, t });
+        ctx.strokeStyle = ctx.fillStyle = INK;
+        ctx.lineWidth = 3.5;
+        arms.forEach(([ex, ey, hx, hy], i) => {
+            ctx.beginPath(); ctx.moveTo(i ? 21 : -21, -42); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+            ctx.beginPath(); ctx.arc(hx, hy, 4, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
+    };
+    const SALUTE = [-37, -52, -25, -69];
+    const mix = (a, b, v) => a.map((n, i) => n + (b[i] - n) * v);
+    const saluting = Math.min(ease((p - 10.4) / 0.25), 1 - ease((p - 12) / 0.25));
+
+    // ---- The three troopers ----
+    TROOPS.forEach((x, i) => {
+        const q = p - (5.7 + i);                    // seconds since the captain pointed at him
+        const nod = q > 0.25 && q < 0.95 ? Math.abs(Math.sin((q - 0.25) / 0.7 * Math.PI * 2)) : 0;
+        const idle = Math.sin(t * 1.4 + i * 2) * 0.015;
+        person(x, 'soldier', 221 + i, [mix(REST[0], SALUTE, saluting), REST[1]], { lean: -0.04 * (1 - saluting) + idle, dip: nod * 1.6 });
+    });
+
+    // ---- The captain ----
+    const atBoard = Math.min(ease((p - 12.3) / 0.6), 1 - ease((p - 14.8) / 0.6));
+    const walking = atBoard > 0 && atBoard < 1;
+    const cx = CAPTAIN - 32 * atBoard;
+    let left = REST[0], right = REST[1], lean = 0, tip = null;       // tip: where his pointer is touching the board
+    if (p < 5.4) {
+        // Tap Popcorn twice, tap the base twice, then draw the way there
+        const tap = Math.abs(Math.sin(p * Math.PI / 0.7));
+        const toBase = ease((p - 1.5) / 0.4), toRoute = ease((p - 3) / 0.3);
+        tip = mix(mix(TARGET, BASE, toBase), route(drawn), toRoute);
+        tip = [tip[0] + tap * 5 * (1 - toRoute), tip[1] - tap * 2 * (1 - toRoute)];
+        left = [-34, -46, -40, -58 + tap * 2 * (1 - toRoute)];
+        lean = -0.07;
+    } else if (p < 8.7) {
+        // Point at each trooper in turn
+        const q = clamp((p - 5.7) % 1 / 0.2), i = Math.min(2, Math.max(0, Math.floor(p - 5.7)));
+        const jab = p > 5.7 ? ease(q) : 0;
+        right = mix([32, -44, 36, -54], [33, -48 - i * 3, 46, -52 - i * 6], jab);
+        lean = 0.06;
+    } else if (p < 10.3) {
+        // "Go, go, go!": big sweeps of his arm
+        const w = (1 - Math.cos((p - 8.7) / 1.6 * Math.PI * 6)) / 2;
+        right = mix([32, -56, 26, -84], [36, -48, 50, -52], w);
+        lean = 0.02 + w * 0.05;
+    } else if (atBoard > 0) {
+        // Over to the board to rub the route out with a cloth
+        const rub = Math.sin((p - 12.9) * 9) * 12;
+        if (!walking) left = [-34, -58, -42 + rub * 0.8, -78 + rub * 0.25];
+    } else if (saluting > 0) left = mix(REST[0], SALUTE, saluting);
+    const step = walking ? Math.sin(t * 11) : 0;
+    if (tip) {
+        // His pointer, from his hand to the board
+        const c = Math.cos(lean), n = Math.sin(lean);
+        ctx.strokeStyle = '#5D4037';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(cx + (left[2] * c - left[3] * n) * S, (left[2] * n + left[3] * c) * S); ctx.lineTo(...tip); ctx.stroke();
+        ctx.fillStyle = '#D32F2F';
+        ctx.beginPath(); ctx.arc(tip[0], tip[1], 1.7, 0, Math.PI * 2); ctx.fill();
+    } else if (atBoard === 1) {
+        ctx.fillStyle = '#90A4AE';                  // the cloth
+        ctx.beginPath(); ctx.roundRect(cx + left[2] * S - 4, left[3] * S - 4, 8, 8, 2); ctx.fill();
+    }
+    person(cx, 'captain', 220, [left, right], { lean: lean + step * 0.04, hop: Math.abs(step) * 2.4 });
+    ctx.restore();
 };
 
 // Medics helping wounded troops next to the ambulance: two medics stand holding a wounded
@@ -20515,6 +20887,7 @@ Game.prototype.renderTofuBaseAidStation = function (off, k0, P, S, feetY, t) {
             ctx.save();
             ctx.translate(cx, feetY);
             ctx.scale(S, S);
+            this.drawInspectingMedic(ctx, 28, t);
             this.drawTofuPilot(ctx, -92 - 23 + swayA, -liftA, { role: 'medic', pose: 'seated', t, seed: 403, happy: true });
             this.drawTofuPilot(ctx, 92 - 23 + swayB, -liftB, { role: 'medic', pose: 'seated', t, seed: 402, happy: true });
             ctx.translate((swayA + swayB) / 2, -18 - (liftA + liftB) / 2);
@@ -20530,6 +20903,73 @@ Game.prototype.renderTofuBaseAidStation = function (off, k0, P, S, feetY, t) {
         person(wx - dir * 20, 'medic', 405, limp * 0.5);
         person(wx + dir * 20, 'soldier', 404, limp, true);
     }
+};
+
+// The medic checking on the soldier on the stretcher. He stands on a crate behind it (centre x) so he
+// can see over: he leans in for a good look at the patient, writes it down on his clipboard, nods,
+// and flips to a clean page. Drawn before the stretcher, which hides his legs.
+Game.prototype.drawInspectingMedic = function (ctx, x, t) {
+    const p = t % 10, CRATE = 54;
+    const ease = v => { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+    const looking = Math.min(ease((p - 0.2) / 0.5), 1 - ease((p - 3) / 0.5));       // leaning over the patient
+    const writing = p > 3.6 && p < 7.6;
+    const nod = p > 7.8 && p < 8.8 ? Math.abs(Math.sin((p - 7.8) * Math.PI * 2)) : 0;
+    const flip = ease((p - 9.1) / 0.6);
+    ctx.save();
+    ctx.translate(x, 0);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    // Wooden crate
+    ctx.fillStyle = '#A9743F';
+    ctx.strokeStyle = '#4A3A26';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.rect(-22, -CRATE, 44, CRATE - 3); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    for (let y = -13; y > -CRATE; y -= 10) { ctx.moveTo(-22, y); ctx.lineTo(22, y); }
+    ctx.stroke();
+    ctx.translate(-looking * 5, -CRATE + nod * 3);
+    ctx.rotate(-looking * 0.2 + (looking === 1 ? Math.sin(t * 2.5) * 0.03 : 0));
+    this.drawTofuPilot(ctx, -23, 0, { role: 'medic', pose: 'armed', happy: true, seed: 406, t });
+    // Clipboard in one hand, with the notes he has written so far
+    const line = writing ? (p - 3.6) / 4 * 4 : p >= 7.6 ? 4 : 0;                     // 0..4 lines
+    ctx.strokeStyle = ctx.fillStyle = '#2A241C';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(21, -42); ctx.lineTo(33, -32); ctx.lineTo(25, -30); ctx.stroke();
+    ctx.save();
+    ctx.translate(9, -33);
+    ctx.rotate(0.1);
+    ctx.fillStyle = '#8D5A2B';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.roundRect(-13, -15, 26, 31, 2); ctx.fill(); ctx.stroke();
+    const page = (n, height) => {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(-10.5, -11, 21, 24 * height);
+        ctx.strokeStyle = '#1565C0';
+        ctx.lineWidth = 1.6;
+        for (let i = 0; i < 4; i++) {
+            const len = Math.max(0, Math.min(1, n - i)) * (i === 3 ? 10 : 16);
+            if (len > 0) { ctx.beginPath(); ctx.moveTo(-8, (-6 + i * 5) * height - 11 * (1 - height)); ctx.lineTo(-8 + len, (-6 + i * 5) * height - 11 * (1 - height)); ctx.stroke(); }
+        }
+    };
+    page(0, 1);
+    if (flip < 1) page(line, 1 - flip);             // the written page folds up out of the way
+    ctx.fillStyle = '#90A4AE';
+    ctx.fillRect(-6, -17, 12, 5);                   // metal clip
+    ctx.restore();
+    ctx.fillStyle = '#2A241C';
+    ctx.beginPath(); ctx.arc(25, -30, 4, 0, Math.PI * 2); ctx.fill();
+    // The other hand: pointing his pen at the patient while he looks, then writing with it
+    const row = Math.min(3, Math.floor(line)), along = line - row;
+    const pen = writing ? [1 + along * (row === 3 ? 10 : 16), -39 + row * 5 + Math.sin(t * 22) * 1.2] : [-3, -28];
+    const hand = [pen[0] - 7, pen[1] + 5].map((v, i) => v + ([-40, -40][i] - v) * looking);
+    const nib = [hand[0] + 7 - looking * 17, hand[1] - 5 + looking * 10];
+    ctx.strokeStyle = '#D32F2F';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(...hand); ctx.lineTo(...nib); ctx.stroke();
+    ctx.strokeStyle = '#2A241C';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-21, -42); ctx.lineTo((hand[0] - 21) / 2 - 7, -32); ctx.lineTo(...hand); ctx.stroke();
+    ctx.beginPath(); ctx.arc(hand[0], hand[1], 4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
 };
 
 // A stretcher with a wounded tofu soldier lying on it, head to the left, carried by its long
@@ -20859,10 +21299,10 @@ Game.prototype.drawShootingRange = function (ctx, x, t) {
     const signBack = legs[3].end + 0.5, ROUND = signBack + SIGN_TIME + 0.5;
     const total = Math.max(0, t - holder.rangeStart), round = Math.floor(total / ROUND), u = total - round * ROUND;
     // Shots are numbered from when the training started, and shot n always lands in the same place.
-    // Every seventh one misses, sails over the target and the dirt bank, and hits the wall. (Seven,
-    // so that the misses are shared out between the three soldiers.)
+    // Every seventh one only just misses: it skims over the top edge of the target and hits the wall
+    // behind. (Seven, so that the misses are shared out between the three soldiers.)
     const missed = n => n % 7 === 4;
-    const wallHitY = n => 180 + this.sceneryRand(n, 91) * 15;
+    const wallHitY = n => 231 + this.sceneryRand(n, 91) * 14;
     const flight = n => missed(n) ? 0.45 : 0.35;    // seconds in the air
     const holeAt = n => {
         const a = this.sceneryRand(n, 71) * Math.PI * 2, d = Math.sqrt(this.sceneryRand(n, 81)) * 0.82;
@@ -20874,6 +21314,7 @@ Game.prototype.drawShootingRange = function (ctx, x, t) {
         for (let g = lane; g < SHOTS; g += 3) if (landed(g) && !missed(round * SHOTS + g)) holes.push(holeAt(round * SHOTS + g));
         return holes;
     };
+    this.playRangeSounds(holder, total, x, { ROUND, SHOTS, GAP, WALL, LANES, legs, missed, flight });
     // Dents and bright scrapes in the wall from the misses
     for (let n = Math.max(0, round * SHOTS - 60); n < (round + 1) * SHOTS; n++) {
         if (!missed(n) || (n >= round * SHOTS && !landed(n - round * SHOTS))) continue;
@@ -20898,8 +21339,12 @@ Game.prototype.drawShootingRange = function (ctx, x, t) {
         // Bullet on its way, and a puff of dust when it hits
         if (p < FLY) {
             const bx = muzzle + (hitX - muzzle) * (p / FLY);
+            const skimY = gunY - 14;                                // just clear of the target's top edge
+            const by = !miss ? gunY + (hitY - gunY) * (p / FLY)
+                : bx < targetX ? gunY + (skimY - gunY) * (bx - muzzle) / (targetX - muzzle)
+                    : skimY + (hitY - skimY) * (bx - targetX) / (hitX - targetX);
             ctx.fillStyle = '#FFD54F';
-            ctx.fillRect(Math.max(muzzle, bx - 12), gunY + (hitY - gunY) * (p / FLY) - 1, Math.min(12, bx - muzzle), 2);
+            ctx.fillRect(Math.max(muzzle, bx - 12), by - 1, Math.min(12, bx - muzzle), 2);
         } else if (miss && since < 0.4) {
             // Clang! Sparks fly back off the steel
             const u = since / 0.4;
@@ -20943,6 +21388,77 @@ Game.prototype.drawShootingRange = function (ctx, x, t) {
     const out = Math.max(0, Math.min(1, (u - signOut) / SIGN_TIME, 1 - (u - signBack) / SIGN_TIME));
     const raised = Math.max(0, Math.min(1, (u - signOut + 0.2) / 0.35, (signBack - u) / 0.35));
     return { x: TOWER + (FRONT - TOWER) * out, raised, walking: out > 0 && out < 1 };
+};
+
+// Quiet background sounds for the shooting range: each shot, the bullet hitting a target or
+// clanging off the steel wall, and the targets being taken down and hung up. total is the range's
+// clock in seconds; everything that happened since the last frame is played once. Sounds fade out
+// as the range leaves the screen, and it is silent while the game is paused.
+Game.prototype.playRangeSounds = function (holder, total, x, { ROUND, SHOTS, GAP, WALL, LANES, legs, missed, flight }) {
+    const from = holder.rangeHeard;
+    holder.rangeHeard = total;
+    const ac = this.audioContext;
+    if (this.gameState !== 'playing' || !ac || !this.audioUnlocked || ac.state !== 'running') return;
+    if (from === undefined || total <= from || total - from > 0.3) return;   // just arrived, or was paused
+    const play = (kind, sx) => {
+        const away = Math.abs(x + sx - this.canvas.width / 2) - this.canvas.width / 2;    // pixels off screen
+        const volume = Math.max(0, Math.min(1, 1 - away / 250));
+        if (volume > 0) this.playRangeSound(kind, volume);
+    };
+    const round = Math.floor(total / ROUND);
+    const now = (r, time) => { const at = r * ROUND + time; return at > from && at <= total; };
+    for (let r = Math.max(0, round - 1); r <= round; r++) {
+        for (let g = 0; g < SHOTS; g++) {
+            const n = r * SHOTS + g, [soldierX, targetX] = LANES[g % 3];
+            if (now(r, g * GAP)) play('shot', soldierX);
+            if (now(r, g * GAP + flight(n))) missed(n) ? play('clang', WALL) : play('hit', targetX);
+        }
+        legs.slice(0, 3).forEach((leg, i) => {
+            if (now(r, leg.end + 0.05)) play('takeDown', LANES[i][1]);
+            if (now(r, leg.end + 1.4)) play('hangUp', LANES[i][1]);
+        });
+    }
+};
+
+Game.prototype.playRangeSound = function (kind, volume) {
+    const ac = this.audioContext, now = ac.currentTime;
+    const fade = (peak, len) => {
+        const gain = ac.createGain();
+        gain.gain.setValueAtTime(peak * volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + len);
+        gain.connect(ac.destination);
+        return gain;
+    };
+    const tone = (type, f0, f1, peak, len) => {
+        const osc = ac.createOscillator();
+        osc.type = type;
+        osc.frequency.setValueAtTime(f0, now);
+        osc.frequency.exponentialRampToValueAtTime(f1, now + len);
+        osc.connect(fade(peak, len));
+        osc.start(now);
+        osc.stop(now + len);
+    };
+    const noise = (cutoff, peak, len) => {
+        if (!this.rangeNoise) {
+            this.rangeNoise = ac.createBuffer(1, Math.ceil(ac.sampleRate * 0.5), ac.sampleRate);
+            const data = this.rangeNoise.getChannelData(0);
+            for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        }
+        const src = ac.createBufferSource(), filter = ac.createBiquadFilter();
+        src.buffer = this.rangeNoise;
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(cutoff, now);
+        filter.frequency.exponentialRampToValueAtTime(cutoff * 0.2, now + len);
+        src.connect(filter);
+        filter.connect(fade(peak, len));
+        src.start(now);
+        src.stop(now + len);
+    };
+    if (kind === 'shot') { noise(2600, 0.07, 0.28); tone('sine', 170, 55, 0.05, 0.12); }        // a soft, far-off crack
+    else if (kind === 'hit') noise(1400, 0.1, 0.08);                                           // thup
+    else if (kind === 'clang') { tone('triangle', 1250, 1190, 0.03, 0.4); tone('sine', 2130, 2080, 0.015, 0.3); }
+    else if (kind === 'takeDown') tone('triangle', 240, 330, 0.03, 0.07);
+    else if (kind === 'hangUp') { tone('triangle', 330, 200, 0.035, 0.08); noise(900, 0.025, 0.05); }   // knock
 };
 
 // One red and white bullseye from the shooting range, centred on (x, y), with its bullet holes.
@@ -21324,6 +21840,10 @@ Game.prototype.drawTofuBaseBuilding = function (ctx, kind, x, B, t) {
         ctx.fillStyle = '#FFF8E1';
         ctx.font = 'bold 14px Arial';
         ctx.fillText('TOFU AIR', x + 140, B - 104);
+        ctx.save();
+        ctx.translate(x + 140, B);
+        this.drawChinookMechanics(ctx, t);
+        ctx.restore();
     } else if (kind === 'ambulance') {
         ctx.translate(x, B);
         ctx.scale(0.6, 0.6);
